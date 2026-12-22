@@ -4,7 +4,7 @@
 --   Style tab: 5-column visual thumbnail grid with real .tga aura textures!
 local _, DA = ...
 
-local WIN_W, WIN_H = 820, 610
+local WIN_W, WIN_H = 820, 640
 local SIDE_W, HEAD_H, TAB_H = 196, 152, 26
 local ROW_H, LABEL_X, CX, CW = 30, 14, 210, 210
 
@@ -78,27 +78,86 @@ end
 
 local function makeSlider(parent, label, curY, minV, maxV, step, fmt, onChange)
     local r, nextY = makeRow(parent, label, curY)
-    local s = CreateFrame("Slider", nil, r, "UISliderTemplateWithLabels")
-    s:SetSize(156, 16)
-    s:SetPoint("LEFT", r, "LEFT", CX, 0)
-    s:SetMinMaxValues(minV, maxV)
-    s:SetValueStep(step)
-    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
-    if type(s.Text) == "table" then s.Text:SetText("") end
-    if type(s.Low) == "table" then s.Low:SetText(fmt:format(minV)) end
-    if type(s.High) == "table" then s.High:SetText(fmt:format(maxV)) end
+    local TRACK_W, TRACK_H = 180, 12
+
+    local track = CreateFrame("Frame", nil, r, "BackdropTemplate")
+    track:SetSize(TRACK_W, TRACK_H)
+    track:SetPoint("LEFT", r, "LEFT", CX, 0)
+    track:EnableMouse(true)
+    DA:CreateBackdrop(track, { 0.08, 0.08, 0.12, 0.98 }, BORDER, 1)
+
+    local fill = track:CreateTexture(nil, "ARTWORK")
+    fill:SetPoint("TOPLEFT", 1, -1)
+    fill:SetPoint("BOTTOMLEFT", 1, 1)
+    fill:SetWidth(1)
+    fill:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.85)
+
+    local thumb = track:CreateTexture(nil, "OVERLAY")
+    thumb:SetSize(12, 18)
+    thumb:SetColorTexture(0.95, 0.96, 1.0, 0.98)
 
     local valFS = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    valFS:SetPoint("LEFT", s, "RIGHT", 10, 0)
+    valFS:SetPoint("LEFT", track, "RIGHT", 12, 0)
+    valFS:SetWidth(54)
+    valFS:SetJustifyH("LEFT")
     valFS:SetTextColor(unpack(ACCENT))
 
-    s:SetScript("OnValueChanged", function(_, value, userInput)
-        local snapped = math.floor(value / step + 0.5) * step
-        valFS:SetText(fmt:format(snapped))
-        if userInput then onChange(snapped) end
+    local curVal = minV
+    local dragging = false
+
+    local function applyVisual(v)
+        v = math.max(minV, math.min(maxV, v))
+        v = math.floor((v - minV) / step + 0.5) * step + minV
+        v = math.max(minV, math.min(maxV, v))
+        curVal = v
+        local pct = (maxV > minV) and ((v - minV) / (maxV - minV)) or 0
+        local fillW = math.max(1, (TRACK_W - 2) * pct)
+        fill:SetWidth(fillW)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("CENTER", track, "LEFT", 1 + (TRACK_W - 2) * pct, 0)
+        valFS:SetText(fmt:format(v))
+        return v
+    end
+
+    local function updateFromCursor()
+        local scale = track:GetEffectiveScale()
+        local cx = GetCursorPosition() / ((scale and scale > 0) and scale or 1)
+        local left = track:GetLeft()
+        if not left then return end
+        local pct = (cx - left) / TRACK_W
+        if pct < 0 then pct = 0 elseif pct > 1 then pct = 1 end
+        local newV = applyVisual(minV + pct * (maxV - minV))
+        onChange(newV)
+    end
+
+    track:SetScript("OnMouseDown", function(self, btn)
+        if btn == "LeftButton" then
+            dragging = true
+            updateFromCursor()
+            self:SetScript("OnUpdate", function()
+                if dragging and IsMouseButtonDown("LeftButton") then
+                    updateFromCursor()
+                else
+                    dragging = false
+                    self:SetScript("OnUpdate", nil)
+                end
+            end)
+        end
+    end)
+    track:SetScript("OnMouseUp", function(self)
+        dragging = false
+        self:SetScript("OnUpdate", nil)
     end)
 
-    return s, nextY
+    applyVisual(minV)
+
+    local api = {
+        SetValue = function(_, v)
+            if not dragging then applyVisual(v) end
+        end,
+        GetValue = function() return curVal end,
+    }
+    return api, nextY
 end
 
 local function makeFlatBtn(parent, w, h, text, onClick)
@@ -316,7 +375,7 @@ function DA:InitConfigUI()
     y = makeSection(pStyle, "Styles", y)
 
     local gridBtns = {}
-    local CARD_W, CARD_H, GAP_X, GAP_Y = 110, 74, 8, 22
+    local CARD_W, CARD_H, GAP_X, GAP_Y = 108, 60, 8, 19
     local START_X, START_Y = 18, y
 
     for i = 1, #DA.STYLE_DEFS do

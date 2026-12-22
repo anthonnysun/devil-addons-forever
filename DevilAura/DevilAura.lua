@@ -2,7 +2,7 @@ local ADDON_NAME, DA = ...
 DA = DA or {}
 _G.DevilAura = DA
 
-DA.VERSION = "1.2.0"
+DA.VERSION = "1.2.1"
 DA.MEDIA = "Interface\\AddOns\\" .. (ADDON_NAME or "DevilAura") .. "\\Media\\Textures\\"
 DA.unlocked = false
 DA.testUntil = 0
@@ -61,6 +61,11 @@ DA.STYLE_DEFS = {
     { id = "chevron",   label = "Chevrons",     kind = "aura",    tex = "chevron",       w = 92,  h = 92 },
     { id = "wave",      label = "Halo",         kind = "aura",    tex = "wave",          w = 118, h = 64 },
     { id = "beam",      label = "Beam",         kind = "aura",    tex = "beam",          w = 136, h = 42 },
+    -- Linha 5: Restantes do MageProcs (100% das texturas!)
+    { id = "arc_plain", label = "Glow arc",     kind = "aura",    tex = "arc",           w = 112, h = 112 },
+    { id = "corner",    label = "Brackets",     kind = "aura",    tex = "corner",        w = 88,  h = 88 },
+    { id = "edge",      label = "Edge",         kind = "aura",    tex = "edge",          w = 128, h = 38 },
+    { id = "dot",       label = "Pulse dot",    kind = "aura",    tex = "dot",           w = 54,  h = 54 },
 }
 
 local SKINS = {}
@@ -198,6 +203,13 @@ function DA:GetAuraColor(tr)
     return tr.color[1], tr.color[2], tr.color[3]
 end
 
+local function resolveBool(ov, key, fallback)
+    if ov and ov[key] ~= nil then
+        return ov[key] and true or false
+    end
+    return fallback and true or false
+end
+
 function DA:GetAuraCfg(id)
     local db = DevilAuraDB
     local ov = db and db.auraCfg and db.auraCfg[id]
@@ -206,12 +218,12 @@ function DA:GetAuraCfg(id)
         scale      = (ov and ov.scale)      or (db and db.scale)      or 1.0,
         alpha      = (ov and ov.alpha)      or (db and db.alpha)      or 0.94,
         warnAt     = (ov and ov.warnAt)     or (db and db.warnAt)     or 3.0,
-        showGlow   = (ov and ov.showGlow   ~= nil) and ov.showGlow   or (db and db.showGlow   ~= false),
-        showIcon   = (ov and ov.showIcon   ~= nil) and ov.showIcon   or (db and db.showIcon   ~= false),
-        showText   = (ov and ov.showText   ~= nil) and ov.showText   or (db and db.showText   ~= false),
-        gradient   = (ov and ov.gradient   ~= nil) and ov.gradient   or (db and db.gradient   ~= false),
-        reverse    = (ov and ov.reverse    ~= nil) and ov.reverse    or (db and db.reverse    == true),
-        autoMirror = (ov and ov.autoMirror ~= nil) and ov.autoMirror or (db and db.autoMirror ~= false),
+        showGlow   = resolveBool(ov, "showGlow",   db and db.showGlow   ~= false),
+        showIcon   = resolveBool(ov, "showIcon",   db and db.showIcon   ~= false),
+        showText   = resolveBool(ov, "showText",   db and db.showText   ~= false),
+        gradient   = resolveBool(ov, "gradient",   db and db.gradient   ~= false),
+        reverse    = resolveBool(ov, "reverse",    db and db.reverse    == true),
+        autoMirror = resolveBool(ov, "autoMirror", db and db.autoMirror ~= false),
     }
 end
 
@@ -517,8 +529,18 @@ local function applyBarColor(w, d, r, g, b, glowA, cfg)
         local lr, lg, lb = lightColor(r, g, b, 0.6)
         local tex = w.bar:GetStatusBarTexture()
         local graded = false
-        local useGrad = cfg and cfg.gradient or (DevilAuraDB.gradient ~= false)
-        local useRev = cfg and cfg.reverse or (DevilAuraDB.reverse == true)
+        local useGrad
+        if cfg and cfg.gradient ~= nil then
+            useGrad = cfg.gradient
+        else
+            useGrad = (DevilAuraDB.gradient ~= false)
+        end
+        local useRev
+        if cfg and cfg.reverse ~= nil then
+            useRev = cfg.reverse
+        else
+            useRev = (DevilAuraDB.reverse == true)
+        end
         if useGrad and CreateColor and tex and tex.SetGradient then
             local from, to = CreateColor(lr, lg, lb, 1), CreateColor(r, g, b, 1)
             if useRev then from, to = to, from end
