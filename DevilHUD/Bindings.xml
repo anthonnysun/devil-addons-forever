@@ -1,0 +1,28 @@
+<Bindings>
+	<Binding name="CLICK DevilHUDBarT1:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT2:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT3:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT4:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT5:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT6:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT7:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT8:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT9:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT10:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT11:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarT12:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB1:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB2:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB3:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB4:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB5:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB6:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB7:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB8:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB9:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB10:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB11:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB12:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB13:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+	<Binding name="CLICK DevilHUDBarB14:LeftButton" category="BINDING_HEADER_DEVILHUD"></Binding>
+</Bindings>

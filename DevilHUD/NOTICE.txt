@@ -1,0 +1,28 @@
+Druid HUD - notices
+===================
+
+Code
+  The Lua code and .toc file are (c) LimJahey1337, all rights reserved. Free to download and
+  use in your game; please ask before reusing or redistributing any of it.
+
+Artwork
+  The art in media\ is made for this addon and is (c) LimJahey1337, all rights reserved;
+  please ask before reusing it. That covers the Wildshape theme's own pieces
+  (media\wildshape\: masks, glows, light, mist, bark, stars, the race trims, the particle
+  sprites) and the Smooth and Radiant themes' art. The combo-point socket and gem
+  (CP_socket.tga, CP_gem.tga) are drawn by code for this addon as a high-resolution redraw of
+  Blizzard's combo point (Interface\ComboFrame\ComboPoint); that design is Blizzard's.
+  The addon also displays textures that are already part of the game client by referring to
+  them by name, path or file number: among them the Clearcasting vines and leaves, the eclipse
+  sun and moon, the other spell-effect art the Wildshape theme arranges in game, and
+  Blizzard's bar fills. Those files are not included here; they and their designs remain
+  Blizzard Entertainment's, used in a free addon for World of Warcraft with credit, and are
+  not claimed by the author.
+
+Trademarks
+  World of Warcraft, Warcraft and Blizzard Entertainment are trademarks or registered
+  trademarks of Blizzard Entertainment, Inc. This addon is not made, endorsed or supported by
+  Blizzard Entertainment.
+
+If a rights holder has any concern about anything in this addon, contact the author through
+its CurseForge page and it will be changed or removed.
