@@ -2,7 +2,7 @@ local ADDON_NAME, DA = ...
 DA = DA or {}
 _G.DevilAura = DA
 
-DA.VERSION = "1.3.0"
+DA.VERSION = "1.4.0"
 DA.MEDIA = "Interface\\AddOns\\" .. (ADDON_NAME or "DevilAura") .. "\\Media\\Textures\\"
 DA.unlocked = false
 DA.testUntil = 0
@@ -24,6 +24,8 @@ local DEFAULTS = {
     gradient = true,
     reverse = false,
     autoMirror = true,
+    unit = "player",     -- "player" | "target" | "focus"
+    mineOnly = true,     -- rastrear apenas buffs/curas lancados por voce
     enabled = {
         rejuv = true,
         regrowth = true,
@@ -223,6 +225,8 @@ function DA:GetAuraCfg(id)
         scale      = (ov and ov.scale)      or (db and db.scale)      or 1.0,
         alpha      = (ov and ov.alpha)      or (db and db.alpha)      or 0.94,
         warnAt     = (ov and ov.warnAt)     or (db and db.warnAt)     or 3.0,
+        unit       = (ov and ov.unit)       or (db and db.unit)       or "player",
+        mineOnly   = resolveBool(ov, "mineOnly",   db and db.mineOnly   ~= false),
         showGlow   = resolveBool(ov, "showGlow",   db and db.showGlow   ~= false),
         showIcon   = resolveBool(ov, "showIcon",   db and db.showIcon   ~= false),
         showText   = resolveBool(ov, "showText",   db and db.showText   ~= false),
@@ -248,6 +252,8 @@ function DA:ApplyAuraCfgToAll(srcId)
     DevilAuraDB.scale      = cfg.scale
     DevilAuraDB.alpha      = cfg.alpha
     DevilAuraDB.warnAt     = cfg.warnAt
+    DevilAuraDB.unit       = cfg.unit
+    DevilAuraDB.mineOnly   = cfg.mineOnly
     DevilAuraDB.showGlow   = cfg.showGlow
     DevilAuraDB.showIcon   = cfg.showIcon
     DevilAuraDB.showText   = cfg.showText
@@ -513,8 +519,64 @@ local function ensureWidgets()
     end
 end
 
-local function refreshAuraCache()
+local function scanUnitForMatchingAuras(unit, anySoFar)
+    if not UnitExists or not UnitExists(unit) then return anySoFar end
     local db = DevilAuraDB
+    local any = anySoFar
+
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+            if not ok or not aura then break end
+            local tr = aura.name and nameToTrack[aura.name:lower()]
+            if tr and db.enabled[tr.id] then
+                local cfg = DA:GetAuraCfg(tr.id)
+                if cfg.unit == unit then
+                    local isMine = (aura.sourceUnit == "player") or (aura.isFromPlayerOrPlayerPet == true)
+                    if not cfg.mineOnly or isMine or aura.sourceUnit == nil then
+                        local dur = aura.duration or 0
+                        local exp = aura.expirationTime or 0
+                        if dur > 0 and exp > 0 then
+                            local c = activeCache[tr.id]
+                            if not c.active or exp > c.expirationTime then
+                                c.active = true
+                                c.icon = aura.icon or tr.fallbackIcon
+                                c.duration = dur
+                                c.expirationTime = exp
+                                any = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    elseif UnitBuff then
+        for i = 1, 40 do
+            local name, icon, _, _, dur, exp, source = UnitBuff(unit, i)
+            if not name then break end
+            local tr = nameToTrack[name:lower()]
+            if tr and db.enabled[tr.id] then
+                local cfg = DA:GetAuraCfg(tr.id)
+                if cfg.unit == unit and (not cfg.mineOnly or source == "player" or source == nil) then
+                    if dur and dur > 0 and exp and exp > 0 then
+                        local c = activeCache[tr.id]
+                        if not c.active or exp > c.expirationTime then
+                            c.active = true
+                            c.icon = icon or tr.fallbackIcon
+                            c.duration = dur
+                            c.expirationTime = exp
+                            any = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return any
+end
+
+local function refreshAuraCache()
     for _, c in pairs(activeCache) do
         c.active = false
         c.expirationTime = 0
@@ -522,43 +584,9 @@ local function refreshAuraCache()
     end
 
     local any = false
-    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-        for i = 1, 40 do
-            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-            if not ok or not aura then break end
-            local tr = aura.name and nameToTrack[aura.name:lower()]
-            if tr and db.enabled[tr.id] then
-                local dur = aura.duration or 0
-                local exp = aura.expirationTime or 0
-                if dur > 0 and exp > 0 then
-                    local c = activeCache[tr.id]
-                    if not c.active or exp > c.expirationTime then
-                        c.active = true
-                        c.icon = aura.icon or tr.fallbackIcon
-                        c.duration = dur
-                        c.expirationTime = exp
-                        any = true
-                    end
-                end
-            end
-        end
-    elseif UnitBuff then
-        for i = 1, 40 do
-            local name, icon, _, _, dur, exp = UnitBuff("player", i)
-            if not name then break end
-            local tr = nameToTrack[name:lower()]
-            if tr and db.enabled[tr.id] and dur and dur > 0 and exp and exp > 0 then
-                local c = activeCache[tr.id]
-                if not c.active or exp > c.expirationTime then
-                    c.active = true
-                    c.icon = icon or tr.fallbackIcon
-                    c.duration = dur
-                    c.expirationTime = exp
-                    any = true
-                end
-            end
-        end
-    end
+    any = scanUnitForMatchingAuras("player", any)
+    any = scanUnitForMatchingAuras("target", any)
+    any = scanUnitForMatchingAuras("focus", any)
 
     hasAnyActive = any
     DA:EnsureUpdaterRunning()
@@ -845,6 +873,14 @@ function DA:EnsureUpdaterRunning()
         end
     else
         updaterFrame:SetScript("OnUpdate", nil)
+        -- FIX: limpa imediatamente qualquer aura de preview presa na tela ao fechar/parar!
+        for i = 1, #DA.trackedList do
+            local w = widgets[DA.trackedList[i].id]
+            if w then
+                w.lastTimerText = nil
+                w.holder:Hide()
+            end
+        end
     end
 end
 
@@ -934,13 +970,15 @@ local function initAddon()
 
     local auraEvt = CreateFrame("Frame")
     if auraEvt.RegisterUnitEvent then
-        auraEvt:RegisterUnitEvent("UNIT_AURA", "player")
+        auraEvt:RegisterUnitEvent("UNIT_AURA", "player", "target", "focus")
     else
         auraEvt:RegisterEvent("UNIT_AURA")
     end
+    auraEvt:RegisterEvent("PLAYER_TARGET_CHANGED")
+    auraEvt:RegisterEvent("PLAYER_FOCUS_CHANGED")
     auraEvt:RegisterEvent("PLAYER_ENTERING_WORLD")
     auraEvt:SetScript("OnEvent", function(_, event, unit)
-        if event == "UNIT_AURA" and unit and unit ~= "player" then return end
+        if event == "UNIT_AURA" and unit and unit ~= "player" and unit ~= "target" and unit ~= "focus" then return end
         refreshAuraCache()
         updateVisuals()
     end)

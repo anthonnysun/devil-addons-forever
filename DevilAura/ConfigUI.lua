@@ -204,7 +204,11 @@ function DA:InitConfigUI()
     end)
     f:SetScript("OnHide", function()
         DA.configOpen = false
-        DA:EnsureUpdaterRunning()
+        DA.unlocked = false
+        DA.testUntil = 0
+        DA.testOnlyId = nil
+        DA:ApplyLayout()
+        DA:RefreshAll()
     end)
 
     -- Title Bar (dourado estilo MageProcs)
@@ -490,7 +494,30 @@ function DA:InitConfigUI()
     end)
 
     y = makeSection(pLook, "Display", y)
-    local cbGlow, cbIcon, cbText, cbGrad, cbRev, cbMir
+    local cbGlow, cbIcon, cbText, cbGrad, cbRev, cbMir, cbMine
+    local unitRow, unitBtns = nil, {}
+    unitRow, y = makeRow(pLook, "Track on unit", y)
+    local unitDefs = {
+        { id = "player", label = "Player" },
+        { id = "target", label = "Target" },
+        { id = "focus",  label = "Focus (Tank)" },
+    }
+    for i = 1, #unitDefs do
+        local ud = unitDefs[i]
+        local ub = makeFlatBtn(unitRow, (i == 3) and 86 or 60, 22, ud.label, function()
+            if selected ~= "general" then
+                DA:SetAuraField(selected, "unit", ud.id)
+                DA:RefreshAll()
+                DA:RefreshConfigUI()
+            end
+        end)
+        ub:SetPoint("LEFT", CX + (i - 1) * 66, 0)
+        unitBtns[ud.id] = ub
+    end
+    cbMine, y = makeCheck(pLook, "Only my buffs/HoTs", y, function(v)
+        if selected ~= "general" then DA:SetAuraField(selected, "mineOnly", v); DA:RefreshAll(); DA:RefreshConfigUI() end
+    end)
+
     cbGlow, y = makeCheck(pLook, "Show glow", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "showGlow", v); DA:RefreshConfigUI() end
     end)
@@ -811,7 +838,9 @@ function DA:InitConfigUI()
             b.selId = tr.id
             b.icon:SetTexture(tr.fallbackIcon)
             b.name:SetText(tr.label)
-            b.sub:SetText(tr.sub or "Buff")
+            local uCfg = DA:GetAuraCfg(tr.id)
+            local uTag = (uCfg.unit == "focus" and "Focus") or (uCfg.unit == "target" and "Target") or "Player"
+            b.sub:SetText((tr.sub or "Buff") .. " · " .. uTag)
             local r, g, bl = DA:GetAuraColor(tr)
             if DevilAuraDB.enabled[tr.id] then
                 b.dot:SetColorTexture(GOOD[1], GOOD[2], GOOD[3], 1)
@@ -891,6 +920,8 @@ function DA:InitConfigUI()
             end
 
             delRow:SetShown(not tr.builtin)
+            for uid, ub in pairs(unitBtns) do setFlatActive(ub, cfg.unit == uid) end
+            cbMine:SetChecked(cfg.mineOnly)
             slScale:SetValue(cfg.scale)
             slAlpha:SetValue(math.floor(cfg.alpha * 100 + 0.5))
             slWarn:SetValue(cfg.warnAt)
