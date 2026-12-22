@@ -730,16 +730,23 @@ function B.sidebars(f, s)
     for i, x in ipairs({ -74, 74 }) do
         local tr = Solid(over, "BACKGROUND", 8, H, 0, 0, 0, 0.55)
         tr:SetPoint("CENTER", f, "CENTER", x, 0)
-        local fl = Solid(over, "ARTWORK", 6, H, 1, 1, 1, 1)
-        fl:SetPoint("BOTTOM", tr, "BOTTOM", 0, 1)
+        local sb = CreateFrame("StatusBar", nil, over)
+        sb:SetSize(6, H - 2)
+        sb:SetPoint("BOTTOM", tr, "BOTTOM", 0, 1)
+        sb:SetOrientation("VERTICAL")
+        sb:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+        sb:SetMinMaxValues(0, 1)
+        sb:SetValue(1)
+        local fl = sb:GetStatusBarTexture()
         local cap = Tex(pulse, TEX .. "glow", 34, 34, "OVERLAY", "ADD")
         cap:SetPoint("CENTER", fl, "TOP", 0, 0)
-        troughs[i], fills[i], caps[i] = tr, fl, cap
+        troughs[i], fills[i], caps[i] = tr, sb, cap
         parts[i] = { tr, x }
     end
     Sides(f, s, parts)
     s.right[#s.right + 1] = fills[2]
     s.right[#s.right + 1] = caps[2]
+    s.sideBars = fills
     local glow = Tex(pulse, TEX .. "glow", 130, 130, "BACKGROUND", "ADD")
     glow:SetAlpha(0.5)
     -- The glow in the middle goes with the icon (asked for on CurseForge, 1.13.0: "for Side bars,
@@ -750,14 +757,19 @@ function B.sidebars(f, s)
     s.timer = Font(top, 20)
     s.timerY = { -46, 0 }
     s.labelY = -92
-    local lastH
-    s.SetColor = function(r, g, b) Tint(fills, r, g, b); Tint(caps, Light(r, g, b)); glow:SetVertexColor(r, g, b) end
+    local lastV
+    s.SetColor = function(r, g, b)
+        fills[1]:SetStatusBarColor(r, g, b, 1)
+        fills[2]:SetStatusBarColor(r, g, b, 1)
+        Tint(caps, Light(r, g, b))
+        glow:SetVertexColor(r, g, b)
+    end
     s.Animate = function(_, rem, _, dur)
-        local v = (rem and dur and dur > 0) and min(1, rem / dur) or 1
-        local h = max(1, floor((H - 2) * v + 0.5))
-        if h ~= lastH then
-            lastH = h
-            fills[1]:SetHeight(h); fills[2]:SetHeight(h)
+        local v = (rem and dur and dur > 0) and max(0, min(1, rem / dur)) or 1
+        if lastV == nil or abs(v - lastV) > 0.002 then
+            lastV = v
+            fills[1]:SetValue(v)
+            fills[2]:SetValue(v)
         end
     end
 end

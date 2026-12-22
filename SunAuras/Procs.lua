@@ -423,8 +423,8 @@ local function MakeCustom(c)
         aura = { ids = ids, nameSpells = known and ids or nil, names = (not known and c.name) and { c.name } or nil },
         value = "custom",
         defaultOn = true,
-        -- Stacks the game counts (it writes them from 2 up, GameAura.lua): a buff may stack
-        gameStacks = 10,
+        -- Avoid hiding the right bar on single-stack HoTs (Rejuvenation, Regrowth, etc.)
+        gameStacks = nil,
         defaults = { style = "iconGlow", color = "gold", x = 0, y = 240 },
     }
 end
