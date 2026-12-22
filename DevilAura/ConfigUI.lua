@@ -1,28 +1,23 @@
--- DevilAura: Options window modeled after MageProcs/Options.lua
---   +-------------+--------------------------------------------------+
---   | Geral       | Header: icon, name, ON/OFF     | Live Preview    |
---   | Auras       +--------------------------------------------------+
---   |  (lista)    | Tabs: Estilo | Aparencia | Posicao               |
---   | + Nova Aura | Pagina da aba selecionada                        |
---   +-------------+--------------------------------------------------+
+-- DevilAura: Options window modeled after MageProcs v2.0.0 screenshot
+--   Left sidebar: skill icons on the left + 2-line text + green/purple status dot + green "+ Add a buff"
+--   Header: icon, title, Show checkbox, Move/Preview, Live preview box
+--   Style tab: 5-column visual thumbnail grid with real .tga aura textures!
 local _, DA = ...
 
-local WIN_W, WIN_H = 780, 560
-local SIDE_W, HEAD_H, TAB_H = 186, 152, 26
+local WIN_W, WIN_H = 820, 610
+local SIDE_W, HEAD_H, TAB_H = 196, 152, 26
 local ROW_H, LABEL_X, CX, CW = 30, 14, 210, 210
 
--- Paleta exata do MageProcs
-local ACCENT = { 0.72, 0.50, 1.00, 1.00 }
-local BG_MAIN = { 0.06, 0.06, 0.09, 0.97 }
-local BG_SIDE = { 0.04, 0.04, 0.07, 0.98 }
-local BG_HEAD = { 0.07, 0.07, 0.11, 0.98 }
-local BG_ROW  = { 0.11, 0.10, 0.16, 0.92 }
-local BG_SEL  = { 0.22, 0.14, 0.34, 0.96 }
-local BORDER  = { 0.22, 0.20, 0.30, 1.00 }
-local BAD     = { 0.96, 0.30, 0.38, 1.00 }
+local ACCENT  = { 0.72, 0.50, 1.00, 1.00 }
+local BG_MAIN = { 0.05, 0.05, 0.08, 0.97 }
+local BG_SIDE = { 0.04, 0.04, 0.06, 0.99 }
+local BG_HEAD = { 0.06, 0.06, 0.10, 0.98 }
+local BG_CARD = { 0.05, 0.05, 0.09, 0.96 }
+local BG_SEL  = { 0.18, 0.12, 0.28, 0.98 }
+local BORDER  = { 0.19, 0.18, 0.26, 1.00 }
 local GOOD    = { 0.29, 0.87, 0.50, 1.00 }
 local TXT     = { 0.95, 0.96, 0.99, 1.00 }
-local MUTED   = { 0.65, 0.66, 0.76, 1.00 }
+local MUTED   = { 0.58, 0.60, 0.70, 1.00 }
 
 local function makeSection(parent, text, curY)
     curY = curY - 10
@@ -103,13 +98,13 @@ local function makeSlider(parent, label, curY, minV, maxV, step, fmt, onChange)
         if userInput then onChange(snapped) end
     end)
 
-    return s, valFS, fmt, nextY
+    return s, nextY
 end
 
 local function makeFlatBtn(parent, w, h, text, onClick)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(w, h)
-    DA:CreateBackdrop(b, BG_ROW, BORDER, 1)
+    DA:CreateBackdrop(b, BG_CARD, BORDER, 1)
     b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     b.label:SetPoint("CENTER")
     b.label:SetText(text or "")
@@ -126,7 +121,7 @@ local function setFlatActive(btn, active)
         DA:CreateBackdrop(btn, BG_SEL, ACCENT, 1)
         btn.label:SetTextColor(unpack(TXT))
     else
-        DA:CreateBackdrop(btn, BG_ROW, BORDER, 1)
+        DA:CreateBackdrop(btn, BG_CARD, BORDER, 1)
         btn.label:SetTextColor(unpack(MUTED))
     end
 end
@@ -134,7 +129,7 @@ end
 function DA:InitConfigUI()
     local f = CreateFrame("Frame", "DevilAuraOptionsFrame", UIParent, "BackdropTemplate")
     f:SetSize(WIN_W, WIN_H)
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 18)
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -153,37 +148,37 @@ function DA:InitConfigUI()
         DA:EnsureUpdaterRunning()
     end)
 
-    -- Title Bar (arrastavel)
+    -- Title Bar (dourado estilo MageProcs)
     local titleBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    titleBar:SetHeight(30)
+    titleBar:SetHeight(28)
     titleBar:SetPoint("TOPLEFT", 1, -1)
     titleBar:SetPoint("TOPRIGHT", -1, -1)
     titleBar:EnableMouse(true)
     titleBar:RegisterForDrag("LeftButton")
     titleBar:SetScript("OnDragStart", function() f:StartMoving() end)
     titleBar:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
-    DA:CreateBackdrop(titleBar, BG_SIDE, BORDER, 1)
+    DA:CreateBackdrop(titleBar, { 0.08, 0.06, 0.04, 0.98 }, { 0.35, 0.28, 0.16, 1.0 }, 1)
 
     local tTitle = titleBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    tTitle:SetPoint("LEFT", 12, 0)
-    tTitle:SetText("|cFFB880FFDevilAura|r  v" .. DA.VERSION .. "  —  Auras de Escudo & Buffs")
+    tTitle:SetPoint("CENTER", 0, 0)
+    tTitle:SetText("|cFFF3D37ADevilAura|r  Version " .. DA.VERSION)
 
-    local closeBtn = makeFlatBtn(titleBar, 24, 20, "X", function() f:Hide() end)
-    closeBtn:SetPoint("RIGHT", -6, 0)
+    local closeBtn = makeFlatBtn(titleBar, 22, 18, "X", function() f:Hide() end)
+    closeBtn:SetPoint("RIGHT", -5, 0)
 
-    -- Left Sidebar (exatamente como MageProcs)
+    -- Left Sidebar (com icones das skills do lado esquerdo!)
     local side = CreateFrame("Frame", nil, f, "BackdropTemplate")
     side:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 0, 0)
     side:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 1, 1)
     side:SetWidth(SIDE_W)
     DA:CreateBackdrop(side, BG_SIDE, BORDER, 1)
 
-    -- Content Root (right of sidebar)
+    -- Content Area
     local content = CreateFrame("Frame", nil, f)
     content:SetPoint("TOPLEFT", side, "TOPRIGHT", 1, 0)
     content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 
-    -- Header (icon, nome, ON/OFF + Live Preview!)
+    -- Header (icon + nome + subtitulo + Show checkbox + Live Preview!)
     local head = CreateFrame("Frame", nil, content, "BackdropTemplate")
     head:SetPoint("TOPLEFT", 0, 0)
     head:SetPoint("TOPRIGHT", 0, 0)
@@ -191,95 +186,101 @@ function DA:InitConfigUI()
     DA:CreateBackdrop(head, BG_HEAD, BORDER, 1)
 
     local headIcon = head:CreateTexture(nil, "ARTWORK")
-    headIcon:SetSize(46, 46)
-    headIcon:SetPoint("TOPLEFT", 20, -24)
+    headIcon:SetSize(44, 44)
+    headIcon:SetPoint("TOPLEFT", 18, -16)
     headIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     headIcon:SetTexture(136081)
 
     local headTitle = head:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    headTitle:SetPoint("TOPLEFT", headIcon, "TOPRIGHT", 14, -4)
-    headTitle:SetText("Rejuvenation")
-    headTitle:SetTextColor(unpack(TXT))
+    headTitle:SetPoint("TOPLEFT", headIcon, "TOPRIGHT", 12, -2)
+    headTitle:SetTextColor(1, 0.85, 0.35)
 
     local headSub = head:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    headSub:SetPoint("TOPLEFT", headTitle, "BOTTOMLEFT", 0, -4)
-    headSub:SetText("Ajuste ao vivo — preview à direita")
+    headSub:SetPoint("TOPLEFT", headTitle, "BOTTOMLEFT", 0, -3)
     headSub:SetTextColor(unpack(MUTED))
 
     local headToggle = CreateFrame("CheckButton", nil, head, "UICheckButtonTemplate")
-    headToggle:SetSize(26, 26)
-    headToggle:SetPoint("BOTTOMLEFT", 18, 22)
+    headToggle:SetSize(24, 24)
+    headToggle:SetPoint("TOPLEFT", 16, -70)
     local headToggleLbl = head:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     headToggleLbl:SetPoint("LEFT", headToggle, "RIGHT", 4, 0)
-    headToggleLbl:SetText("Ativada")
+    headToggleLbl:SetText("Show this alert")
 
     local headMoveBtn = makeFlatBtn(head, 130, 24, "Destravar / Mover", function()
         DA.unlocked = not DA.unlocked
         DA:ApplyLayout()
         DA:RefreshConfigUI()
     end)
-    headMoveBtn:SetPoint("LEFT", headToggleLbl, "RIGHT", 18, 0)
+    headMoveBtn:SetPoint("TOPLEFT", 18, -104)
 
-    local headTestBtn = makeFlatBtn(head, 92, 24, "Preview 12s", function()
+    local headTestBtn = makeFlatBtn(head, 96, 24, "Preview 12s", function()
         DA.testUntil = GetTime() + 12
         DA:EnsureUpdaterRunning()
     end)
     headTestBtn:SetPoint("LEFT", headMoveBtn, "RIGHT", 8, 0)
 
-    -- Live Preview Box (canto direito do header, igual MageProcs!)
-    local pvBox = CreateFrame("Frame", nil, head, "BackdropTemplate")
-    pvBox:SetSize(166, HEAD_H - 16)
-    pvBox:SetPoint("RIGHT", -12, 0)
-    DA:CreateBackdrop(pvBox, { 0.03, 0.03, 0.05, 0.95 }, BORDER, 1)
+    local headHint = head:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    headHint:SetPoint("BOTTOMLEFT", 18, 6)
+    headHint:SetText("The preview shows this aura as it is set now.")
 
-    local pvTag = pvBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    pvTag:SetPoint("TOP", 0, -5)
-    pvTag:SetText("PREVIEW")
+    -- Live Preview Box (canto direito igual ao print!)
+    local pvBox = CreateFrame("Frame", nil, head, "BackdropTemplate")
+    pvBox:SetSize(166, HEAD_H - 14)
+    pvBox:SetPoint("RIGHT", -12, 0)
+    DA:CreateBackdrop(pvBox, { 0.02, 0.02, 0.05, 0.98 }, BORDER, 1)
 
     local pvGlow = pvBox:CreateTexture(nil, "BACKGROUND")
     pvGlow:SetTexture(DA.MEDIA .. "glow")
     pvGlow:SetBlendMode("ADD")
-    pvGlow:SetPoint("CENTER", pvBox, "CENTER", 0, -4)
+    pvGlow:SetPoint("CENTER", pvBox, "CENTER", 0, 6)
 
     local pvTrack = pvBox:CreateTexture(nil, "BORDER")
-    pvTrack:SetPoint("CENTER", pvBox, "CENTER", 0, -4)
+    pvTrack:SetPoint("CENTER", pvBox, "CENTER", 0, 6)
 
     local pvBar = CreateFrame("StatusBar", nil, pvBox)
-    pvBar:SetPoint("CENTER", pvBox, "CENTER", 0, -4)
+    pvBar:SetPoint("CENTER", pvBox, "CENTER", 0, 6)
     pvBar:SetMinMaxValues(0, 1)
-    pvBar:SetValue(0.68)
+    pvBar:SetValue(0.72)
 
-    local pvTimer = pvBox:CreateFontString(nil, "OVERLAY")
-    pvTimer:SetFont(DA.FontFile(), 14, "OUTLINE")
-    pvTimer:SetText("8.4")
+    local pvAura = pvBox:CreateTexture(nil, "ARTWORK")
+    pvAura:SetPoint("CENTER", pvBox, "CENTER", 0, 6)
+    pvAura:SetBlendMode("ADD")
+    pvAura:Hide()
 
     local pvIcon = pvBox:CreateTexture(nil, "ARTWORK")
-    pvIcon:SetSize(22, 22)
+    pvIcon:SetSize(24, 24)
     pvIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-    -- Tabs bar
+    local pvTimer = pvBox:CreateFontString(nil, "OVERLAY")
+    pvTimer:SetFont(DA.FontFile(), 13, "OUTLINE")
+    pvTimer:SetText("8.4")
+
+    local pvCaption = pvBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    pvCaption:SetPoint("BOTTOM", 0, 5)
+    pvCaption:SetText("Live preview")
+
+    -- Tabs Bar
     local tabBar = CreateFrame("Frame", nil, content, "BackdropTemplate")
     tabBar:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, 0)
     tabBar:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, 0)
     tabBar:SetHeight(TAB_H)
     DA:CreateBackdrop(tabBar, BG_SIDE, BORDER, 1)
 
-    -- Pages container
     local pagesArea = CreateFrame("Frame", nil, content)
     pagesArea:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, 0)
     pagesArea:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
 
-    local selected = "rejuv" -- "general" | <auraID>
-    local activeTab = "style" -- "style" | "look" | "pos" | "gen_main" | "gen_add"
+    local selected = "rejuv"
+    local activeTab = "style"
 
     local tabDefsAura = {
-        { id = "style", label = "Estilo" },
-        { id = "look",  label = "Aparencia" },
-        { id = "pos",   label = "Posicao" },
+        { id = "style", label = "Style" },
+        { id = "look",  label = "Appearance" },
+        { id = "pos",   label = "Position" },
     }
     local tabDefsGen = {
-        { id = "gen_main", label = "Geral" },
-        { id = "gen_add",  label = "Adicionar Aura" },
+        { id = "gen_main", label = "General" },
+        { id = "gen_add",  label = "Add a buff" },
     }
 
     local tabBtns = {}
@@ -291,7 +292,7 @@ function DA:InitConfigUI()
             p:Hide()
             pages[td.id] = p
 
-            local b = makeFlatBtn(tabBar, 120, TAB_H - 4, td.label, function()
+            local b = makeFlatBtn(tabBar, 108, TAB_H - 2, td.label, function()
                 activeTab = td.id
                 DA:RefreshConfigUI()
             end)
@@ -300,7 +301,6 @@ function DA:InitConfigUI()
         end
     end
 
-    -- Helper para saber se esta editando aura especifica
     local function curTracked()
         for i = 1, #DA.trackedList do
             if DA.trackedList[i].id == selected then return DA.trackedList[i] end
@@ -309,185 +309,213 @@ function DA:InitConfigUI()
     end
 
     ----------------------------------------------------------------------
-    -- AURA TAB 1: ESTILO
+    -- TAB: STYLE (GRADE 5 COLUNAS COM TODAS AS 20 TEXTURAS DO MAGEPROCS!)
     ----------------------------------------------------------------------
     local pStyle = pages.style
-    local y = -8
-    y = makeSection(pStyle, "Skin da Aura (MageProcs)", y)
+    local y = -6
+    y = makeSection(pStyle, "Styles", y)
 
-    local skinBtns = {}
+    local gridBtns = {}
+    local CARD_W, CARD_H, GAP_X, GAP_Y = 110, 74, 8, 22
+    local START_X, START_Y = 18, y
+
     for i = 1, #DA.STYLE_DEFS do
         local sd = DA.STYLE_DEFS[i]
-        local b = makeFlatBtn(pStyle, 170, 26, sd.label, function()
+        local col = (i - 1) % 5
+        local rowIdx = math.floor((i - 1) / 5)
+
+        local card = CreateFrame("Button", nil, pStyle, "BackdropTemplate")
+        card:SetSize(CARD_W, CARD_H)
+        card:SetPoint("TOPLEFT", START_X + col * (CARD_W + GAP_X), START_Y - rowIdx * (CARD_H + GAP_Y))
+        DA:CreateBackdrop(card, BG_CARD, BORDER, 1)
+        card.selected = false
+
+        -- Miniatura real da aura dentro do card!
+        local thumb = card:CreateTexture(nil, "ARTWORK")
+        thumb:SetBlendMode("ADD")
+        thumb:SetPoint("CENTER", 0, 0)
+        thumb:SetTexture(DA.MEDIA .. sd.tex)
+        if sd.kind == "vbar" then
+            thumb:SetSize(6, 48)
+        elseif sd.kind == "hbar" then
+            thumb:SetSize(82, 12)
+        elseif sd.kind == "shield" and sd.id ~= "shield" then
+            thumb:SetSize(28, 56)
+        elseif sd.id == "wave" then
+            thumb:SetSize(74, 38)
+        elseif sd.id == "beam" then
+            thumb:SetSize(82, 24)
+        else
+            thumb:SetSize(52, 52)
+        end
+        card.thumb = thumb
+
+        -- Segunda barra fina espelhada no card "Side bars" igual ao print!
+        if sd.id == "sidebars" then
+            thumb:ClearAllPoints()
+            thumb:SetPoint("LEFT", 16, 0)
+            local thumbR = card:CreateTexture(nil, "ARTWORK")
+            thumbR:SetBlendMode("ADD")
+            thumbR:SetTexture(DA.MEDIA .. "bar")
+            thumbR:SetSize(6, 48)
+            thumbR:SetPoint("RIGHT", -16, 0)
+            card.thumbR = thumbR
+        elseif sd.mirror then
+            thumb:ClearAllPoints()
+            thumb:SetPoint("RIGHT", -16, 0)
+            local thumbL = card:CreateTexture(nil, "ARTWORK")
+            thumbL:SetBlendMode("ADD")
+            thumbL:SetTexture(DA.MEDIA .. sd.mirror)
+            thumbL:SetSize(26, 54)
+            thumbL:SetPoint("LEFT", 16, 0)
+            card.thumbR = thumbL
+        end
+
+        local lbl = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        lbl:SetPoint("TOP", card, "BOTTOM", 0, -4)
+        lbl:SetText(sd.label)
+        lbl:SetTextColor(unpack(MUTED))
+        card.lbl = lbl
+
+        card:SetScript("OnClick", function()
             if selected ~= "general" then
                 DA:SetAuraField(selected, "style", sd.id)
                 DA:RefreshConfigUI()
             end
         end)
-        local col = (i - 1) % 2
-        local rowIdx = math.floor((i - 1) / 2)
-        b:SetPoint("TOPLEFT", 24 + col * 180, y - rowIdx * 32)
-        skinBtns[sd.id] = b
-    end
-    y = y - 104
+        card:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(unpack(ACCENT)) end)
+        card:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(unpack(self.selected and ACCENT or BORDER)) end)
 
-    y = makeSection(pStyle, "Cor da Aura", y)
+        gridBtns[sd.id] = card
+    end
+
+    ----------------------------------------------------------------------
+    -- TAB: APPEARANCE
+    ----------------------------------------------------------------------
+    local pLook = pages.look
+    y = -6
+    y = makeSection(pLook, "Color & Size", y)
+
     local colorSwatches = {}
+    local colRow
+    colRow, y = makeRow(pLook, "Aura color", y)
     for i = 1, #DA.COLOR_PRESETS do
         local rgb = DA.COLOR_PRESETS[i]
-        local sw = CreateFrame("Button", nil, pStyle, "BackdropTemplate")
-        sw:SetSize(38, 26)
-        sw:SetPoint("TOPLEFT", 24 + (i - 1) * 44, y)
+        local sw = CreateFrame("Button", nil, colRow, "BackdropTemplate")
+        sw:SetSize(24, 20)
+        sw:SetPoint("LEFT", CX + (i - 1) * 28, 0)
         DA:CreateBackdrop(sw, { rgb[1], rgb[2], rgb[3], 1 }, BORDER, 1)
         sw:SetScript("OnClick", function()
             if selected ~= "general" then
                 DevilAuraDB.colors[selected] = { rgb[1], rgb[2], rgb[3] }
-                DA:ApplyLayout()
-                DA:RefreshConfigUI()
+                DA:ApplyLayout(); DA:RefreshConfigUI()
             end
         end)
         colorSwatches[i] = sw
     end
-    y = y - 42
 
-    y = makeSection(pStyle, "Aplicar em Lote", y)
-    local _, nextY1 = makeBtn(pStyle, "Copiar para todas", y, "Aplicar em todas as auras", function()
-        if selected ~= "general" then
-            DA:ApplyAuraCfgToAll(selected)
-            DA:RefreshConfigUI()
-        end
-    end)
-    y = nextY1
-
-    local delRow, delBtn
-    delBtn, y = makeBtn(pStyle, "Remover aura custom", y, "Remover esta aura", function()
-        if selected ~= "general" then
-            DA:RemoveCustomSpell(selected)
-            selected = "general"
-            activeTab = "gen_main"
-            DA:RefreshConfigUI()
-        end
-    end)
-    delRow = delBtn:GetParent()
-
-    ----------------------------------------------------------------------
-    -- AURA TAB 2: APARENCIA
-    ----------------------------------------------------------------------
-    local pLook = pages.look
-    y = -8
-    y = makeSection(pLook, "Tamanho e Opacidade", y)
-
-    local slScale, _, fmtScale
-    slScale, _, fmtScale, y = makeSlider(pLook, "Escala", y, 0.5, 2.2, 0.1, "%.1fx", function(v)
+    local slScale, slAlpha, slWarn
+    slScale, y = makeSlider(pLook, "Scale", y, 0.5, 2.2, 0.1, "%.1fx", function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "scale", v); DA:RefreshConfigUI() end
     end)
-
-    local slAlpha, _, fmtAlpha
-    slAlpha, _, fmtAlpha, y = makeSlider(pLook, "Opacidade", y, 20, 100, 5, "%d%%", function(v)
+    slAlpha, y = makeSlider(pLook, "Opacity", y, 20, 100, 5, "%d%%", function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "alpha", v / 100); DA:RefreshConfigUI() end
     end)
-
-    local slWarn, _, fmtWarn
-    slWarn, _, fmtWarn, y = makeSlider(pLook, "Alertar faltando (s)", y, 1, 8, 1, "%ds", function(v)
+    slWarn, y = makeSlider(pLook, "Warn at (sec)", y, 1, 8, 1, "%ds", function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "warnAt", v); DA:RefreshConfigUI() end
     end)
 
-    y = makeSection(pLook, "Detalhes Visuais", y)
+    y = makeSection(pLook, "Display", y)
     local cbGlow, cbIcon, cbText, cbGrad, cbRev, cbMir
-    cbGlow, y = makeCheck(pLook, "Mostrar brilho (glow)", y, function(v)
+    cbGlow, y = makeCheck(pLook, "Show glow", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "showGlow", v); DA:RefreshConfigUI() end
     end)
-    cbIcon, y = makeCheck(pLook, "Mostrar icone da skill", y, function(v)
+    cbIcon, y = makeCheck(pLook, "Show skill icon", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "showIcon", v); DA:RefreshConfigUI() end
     end)
-    cbText, y = makeCheck(pLook, "Mostrar cronometro", y, function(v)
+    cbText, y = makeCheck(pLook, "Show timer text", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "showText", v); DA:RefreshConfigUI() end
     end)
-    cbGrad, y = makeCheck(pLook, "Gradiente na barra", y, function(v)
+    cbGrad, y = makeCheck(pLook, "Color gradient", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "gradient", v); DA:RefreshConfigUI() end
     end)
-    cbRev, y = makeCheck(pLook, "Inverter direcao", y, function(v)
+    cbRev, y = makeCheck(pLook, "Reverse fill", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "reverse", v); DA:RefreshConfigUI() end
     end)
-    cbMir, y = makeCheck(pLook, "Espelhar esquerda/direita", y, function(v)
+    cbMir, y = makeCheck(pLook, "Auto mirror left/right", y, function(v)
         if selected ~= "general" then DA:SetAuraField(selected, "autoMirror", v); DA:RefreshConfigUI() end
     end)
 
+    local _, lookEndY = makeBtn(pLook, "Copy to all", y, "Apply style to all auras", function()
+        if selected ~= "general" then DA:ApplyAuraCfgToAll(selected); DA:RefreshConfigUI() end
+    end)
+    y = lookEndY
+
     ----------------------------------------------------------------------
-    -- AURA TAB 3: POSICAO
+    -- TAB: POSITION
     ----------------------------------------------------------------------
     local pPos = pages.pos
-    y = -8
-    y = makeSection(pPos, "Movimento Independente", y)
+    y = -6
+    y = makeSection(pPos, "Independent Position", y)
     local posUnlockBtn
-    posUnlockBtn, y = makeBtn(pPos, "Posicionar na tela", y, "Destravar / Mover", function()
-        DA.unlocked = not DA.unlocked
-        DA:ApplyLayout()
-        DA:RefreshConfigUI()
+    posUnlockBtn, y = makeBtn(pPos, "Move on screen", y, "Destravar / Mover", function()
+        DA.unlocked = not DA.unlocked; DA:ApplyLayout(); DA:RefreshConfigUI()
     end)
-    local _, nextYp = makeBtn(pPos, "Centralizar esta aura", y, "Resetar posicao desta aura", function()
+    local _, nextYp = makeBtn(pPos, "Reset this aura", y, "Reset position", function()
+        if selected ~= "general" then DevilAuraDB.positions[selected] = nil; DA:ApplyLayout(); DA:RefreshConfigUI() end
+    end)
+    y = nextYp
+
+    local delBtn
+    delBtn, y = makeBtn(pPos, "Remove custom aura", y, "Delete aura", function()
         if selected ~= "general" then
-            DevilAuraDB.positions[selected] = nil
-            DA:ApplyLayout()
+            DA:RemoveCustomSpell(selected)
+            selected = "general"; activeTab = "gen_main"
             DA:RefreshConfigUI()
         end
     end)
-    y = nextYp
+    local delRow = delBtn:GetParent()
 
     local posInfo = pPos:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     posInfo:SetPoint("TOPLEFT", 24, y - 10)
     posInfo:SetTextColor(unpack(MUTED))
 
     ----------------------------------------------------------------------
-    -- GENERAL TAB 1: GERAL
+    -- TAB: GENERAL
     ----------------------------------------------------------------------
     local pGen = pages.gen_main
-    y = -8
-    y = makeSection(pGen, "Controles Globais", y)
+    y = -6
+    y = makeSection(pGen, "Global Controls", y)
     local gUnlockBtn
-    gUnlockBtn, y = makeBtn(pGen, "Destravar todas", y, "Destravar / Mover", function()
-        DA.unlocked = not DA.unlocked
-        DA:ApplyLayout()
-        DA:RefreshConfigUI()
+    gUnlockBtn, y = makeBtn(pGen, "Unlock all auras", y, "Destravar / Mover", function()
+        DA.unlocked = not DA.unlocked; DA:ApplyLayout(); DA:RefreshConfigUI()
     end)
-    local _, gY2 = makeBtn(pGen, "Resetar tudo", y, "Resetar posicoes e escala", function()
-        DA:ResetAllPositions()
-        DA:RefreshConfigUI()
+    local _, gY2 = makeBtn(pGen, "Reset all positions", y, "Reset all", function()
+        DA:ResetAllPositions(); DA:RefreshConfigUI()
     end)
     y = gY2
-
     local slSpacing
-    slSpacing, _, _, y = makeSlider(pGen, "Distancia padrao", y, 40, 280, 10, "%dpx", function(v)
-        DevilAuraDB.spacing = v
-        DA:ApplyLayout()
-        DA:RefreshConfigUI()
+    slSpacing, y = makeSlider(pGen, "Default spacing", y, 40, 280, 10, "%dpx", function(v)
+        DevilAuraDB.spacing = v; DA:ApplyLayout(); DA:RefreshConfigUI()
     end)
 
-    y = makeSection(pGen, "Sobre o DevilAura", y)
-    local about = pGen:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    about:SetPoint("TOPLEFT", 24, y)
-    about:SetWidth(520)
-    about:SetJustifyH("LEFT")
-    about:SetTextColor(unpack(MUTED))
-    about:SetText("Rastreador leve de buffs e HoTs com os escudos curvos do MageProcs — funciona em qualquer classe (Druid, Mage, Paladin, Rogue, Warrior...).\n\nCada aura tem sua propria skin, cor, escala e posicao independente na tela.")
-
     ----------------------------------------------------------------------
-    -- GENERAL TAB 2: ADICIONAR AURA
+    -- TAB: ADD A BUFF
     ----------------------------------------------------------------------
     local pAdd = pages.gen_add
-    y = -8
-    y = makeSection(pAdd, "Adicionar Nova Habilidade / Buff", y)
+    y = -6
+    y = makeSection(pAdd, "Add a custom buff (any class)", y)
 
     local addHint = pAdd:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     addHint:SetPoint("TOPLEFT", 24, y)
-    addHint:SetWidth(500)
+    addHint:SetWidth(520)
     addHint:SetJustifyH("LEFT")
     addHint:SetTextColor(unpack(MUTED))
-    addHint:SetText("Digite o nome exato do buff ou magia (ex.: Mark of the Wild, Innervate, Enrage, Savage Roar, Prowl, Shield Wall, Power Word: Shield).")
+    addHint:SetText("Type the exact spell or buff name (ex.: Mark of the Wild, Innervate, Enrage, Savage Roar, Prowl, Shield Wall, Power Word: Shield).")
     y = y - 40
 
     local addInput = CreateFrame("EditBox", nil, pAdd, "InputBoxTemplate")
-    addInput:SetSize(280, 26)
+    addInput:SetSize(290, 26)
     addInput:SetPoint("TOPLEFT", 28, y)
     addInput:SetAutoFocus(false)
     addInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -495,7 +523,7 @@ function DA:InitConfigUI()
     local addBtn = CreateFrame("Button", nil, pAdd, "UIPanelButtonTemplate")
     addBtn:SetSize(120, 26)
     addBtn:SetPoint("LEFT", addInput, "RIGHT", 10, 0)
-    addBtn:SetText("+ Adicionar")
+    addBtn:SetText("+ Add buff")
     addBtn:SetScript("OnClick", function()
         local ok, msg = DA:AddCustomSpell(addInput:GetText())
         if ok then
@@ -510,15 +538,43 @@ function DA:InitConfigUI()
     end)
 
     ----------------------------------------------------------------------
-    -- SIDEBAR LIST (dinamica, reutiliza botoes!)
+    -- SIDEBAR ITEMS (icone esquerdo + 2 linhas + dot status!)
     ----------------------------------------------------------------------
     local sideBtns = {}
     local function getSideBtn(idx)
         if not sideBtns[idx] then
-            local b = makeFlatBtn(side, SIDE_W - 16, 26, "", function(self)
+            local b = CreateFrame("Button", nil, side, "BackdropTemplate")
+            b:SetSize(SIDE_W - 10, 38)
+            DA:CreateBackdrop(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 1)
+
+            b.icon = b:CreateTexture(nil, "ARTWORK")
+            b.icon:SetSize(28, 28)
+            b.icon:SetPoint("LEFT", 6, 0)
+            b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+            b.name = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            b.name:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 8, -2)
+            b.name:SetWidth(120)
+            b.name:SetJustifyH("LEFT")
+
+            b.sub = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            b.sub:SetPoint("BOTTOMLEFT", b.icon, "BOTTOMRIGHT", 8, 2)
+            b.sub:SetWidth(120)
+            b.sub:SetJustifyH("LEFT")
+
+            b.dot = b:CreateTexture(nil, "OVERLAY")
+            b.dot:SetSize(7, 7)
+            b.dot:SetPoint("RIGHT", -8, 0)
+
+            b.accentBar = b:CreateTexture(nil, "OVERLAY")
+            b.accentBar:SetSize(3, 34)
+            b.accentBar:SetPoint("LEFT", 0, 0)
+            b.accentBar:SetColorTexture(unpack(ACCENT))
+            b.accentBar:Hide()
+
+            b:SetScript("OnClick", function(self)
                 if self.selId == "new_aura" then
-                    selected = "general"
-                    activeTab = "gen_add"
+                    selected = "general"; activeTab = "gen_add"
                 else
                     local wasGen = (selected == "general")
                     selected = self.selId
@@ -530,50 +586,70 @@ function DA:InitConfigUI()
                 end
                 DA:RefreshConfigUI()
             end)
-            b.label:ClearAllPoints()
-            b.label:SetPoint("LEFT", 10, 0)
-            b.dot = b:CreateTexture(nil, "OVERLAY")
-            b.dot:SetSize(8, 8)
-            b.dot:SetPoint("RIGHT", -8, 0)
             sideBtns[idx] = b
         end
         return sideBtns[idx]
     end
 
+    local function styleSideBtn(b, isSelected)
+        if isSelected then
+            DA:CreateBackdrop(b, BG_SEL, { ACCENT[1], ACCENT[2], ACCENT[3], 0.55 }, 1)
+            b.accentBar:Show()
+            b.name:SetTextColor(unpack(TXT))
+        else
+            DA:CreateBackdrop(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 1)
+            b.accentBar:Hide()
+            b.name:SetTextColor(0.88, 0.88, 0.94)
+        end
+    end
+
     headToggle:SetScript("OnClick", function(self)
         if selected ~= "general" then
             DevilAuraDB.enabled[selected] = self:GetChecked() and true or false
-            DA:RefreshAll()
-            DA:RefreshConfigUI()
+            DA:RefreshAll(); DA:RefreshConfigUI()
         end
     end)
 
     self.configFrame = f
 
     local function updatePreview(tr, cfg, r, g, b)
-        local d = DA.SKINS[cfg.style] or DA.SKINS.arc
+        local d = DA.SKINS[cfg.style] or DA.SKINS.sidebars
         local scale = (d.h > 100) and 0.62 or 0.78
         local art = (cfg.autoMirror and d.mirror) or d.fill
+
         pvGlow:SetSize(d.w * scale * 1.9, d.h * scale * 1.35)
         pvGlow:SetVertexColor(r, g, b)
         pvGlow:SetAlpha(cfg.showGlow and d.glowA or 0)
-        pvTrack:SetSize(d.w * scale, d.h * scale)
-        pvTrack:SetTexture(art)
-        pvTrack:SetVertexColor(r * 0.55, g * 0.55, b * 0.55)
-        pvTrack:SetAlpha(d.track)
-        pvBar:SetSize(d.w * scale, d.h * scale)
-        pvBar:SetOrientation(d.vertical and "VERTICAL" or "HORIZONTAL")
-        pvBar:SetStatusBarTexture(art)
-        pvBar:SetValue(0.68)
-        pcall(pvBar.SetReverseFill, pvBar, cfg.reverse)
-        local tex = pvBar:GetStatusBarTexture()
-        if tex then tex:SetVertexColor(r, g, b) end
+
+        if d.kind == "aura" then
+            pvBar:Hide(); pvTrack:Hide()
+            pvAura:SetSize(d.w * scale, d.h * scale)
+            pvAura:SetTexture(art)
+            pvAura:SetVertexColor(r, g, b, 0.95)
+            pvAura:Show()
+        else
+            pvAura:Hide()
+            pvTrack:SetSize(d.w * scale, d.h * scale)
+            pvTrack:SetTexture(art)
+            pvTrack:SetVertexColor(r * 0.55, g * 0.55, b * 0.55)
+            pvTrack:SetAlpha(d.track)
+            pvTrack:Show()
+
+            pvBar:SetSize(d.w * scale, d.h * scale)
+            pvBar:SetOrientation(d.vertical and "VERTICAL" or "HORIZONTAL")
+            pvBar:SetStatusBarTexture(art)
+            pvBar:SetValue(0.72)
+            pcall(pvBar.SetReverseFill, pvBar, cfg.reverse)
+            local tex = pvBar:GetStatusBarTexture()
+            if tex then tex:SetVertexColor(r, g, b) end
+            pvBar:Show()
+        end
 
         pvTimer:ClearAllPoints()
         if d.text == "below" then
-            pvTimer:SetPoint("TOP", pvBar, "BOTTOM", 0, -4)
+            pvTimer:SetPoint("TOP", pvBox, "CENTER", 0, -(d.h * scale) * 0.5 - 2)
         else
-            pvTimer:SetPoint("CENTER", pvBar, "CENTER", 0, 0)
+            pvTimer:SetPoint("CENTER", pvBox, "CENTER", 0, 6)
         end
         pvTimer:SetTextColor(DA.LightColor(r, g, b, 0.72))
         pvTimer:SetShown(cfg.showText)
@@ -582,6 +658,8 @@ function DA:InitConfigUI()
         pvIcon:ClearAllPoints()
         if cfg.style == "bar" then
             pvIcon:SetPoint("RIGHT", pvBar, "LEFT", -6, 0)
+        elseif d.kind == "aura" then
+            pvIcon:SetPoint("CENTER", pvAura, "CENTER", 0, 0)
         else
             pvIcon:SetPoint("BOTTOM", pvBar, "TOP", 0, 4)
         end
@@ -591,37 +669,58 @@ function DA:InitConfigUI()
     function DA:RefreshConfigUI()
         if not f:IsShown() then return end
 
-        -- Sidebar: Geral + Auras + Nova Aura
-        local sy = -10
+        local sy = -8
         local idx = 1
 
+        -- General item
         local gb = getSideBtn(idx); idx = idx + 1
         gb.selId = "general"
-        gb.label:SetText("Geral")
+        gb.icon:SetTexture(134400)
+        gb.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        gb.name:SetText("General")
+        gb.sub:SetText("Whole addon")
         gb.dot:Hide()
-        gb:ClearAllPoints(); gb:SetPoint("TOPLEFT", 8, sy); sy = sy - 34
-        setFlatActive(gb, selected == "general")
+        gb:ClearAllPoints(); gb:SetPoint("TOPLEFT", 5, sy); sy = sy - 44
+        styleSideBtn(gb, selected == "general")
         gb:Show()
+
+        -- Section header
+        if not side.auraHdr then
+            side.auraHdr = side:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            side.auraHdr:SetPoint("TOPLEFT", 10, -54)
+            side.auraHdr:SetText("Tracked Auras")
+        end
+        sy = -68
 
         for i = 1, #DA.trackedList do
             local tr = DA.trackedList[i]
             local b = getSideBtn(idx); idx = idx + 1
             b.selId = tr.id
-            b.label:SetText(tr.label)
+            b.icon:SetTexture(tr.fallbackIcon)
+            b.name:SetText(tr.label)
+            b.sub:SetText(tr.sub or "Buff")
             local r, g, bl = DA:GetAuraColor(tr)
-            b.dot:SetColorTexture(r, g, bl, DevilAuraDB.enabled[tr.id] and 1 or 0.28)
+            if DevilAuraDB.enabled[tr.id] then
+                b.dot:SetColorTexture(GOOD[1], GOOD[2], GOOD[3], 1)
+            else
+                b.dot:SetColorTexture(0.4, 0.4, 0.45, 0.6)
+            end
             b.dot:Show()
-            b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8, sy); sy = sy - 28
-            setFlatActive(b, selected == tr.id)
+            b:ClearAllPoints(); b:SetPoint("TOPLEFT", 5, sy); sy = sy - 40
+            styleSideBtn(b, selected == tr.id)
             b:Show()
         end
 
+        -- Bottom "+ Add a buff" button (exatamente como no print!)
         local nb = getSideBtn(idx); idx = idx + 1
         nb.selId = "new_aura"
-        nb.label:SetText("+ Nova Aura")
+        nb.icon:SetTexture("Interface\\PaperDollInfoFrame\\Character-Plus")
+        nb.name:SetText("Add a buff")
+        local nCustom = DevilAuraDB.customSpells and #DevilAuraDB.customSpells or 0
+        nb.sub:SetText("Your own alerts: " .. nCustom)
         nb.dot:Hide()
-        nb:ClearAllPoints(); nb:SetPoint("BOTTOMLEFT", 8, 10)
-        setFlatActive(nb, selected == "general" and activeTab == "gen_add")
+        nb:ClearAllPoints(); nb:SetPoint("BOTTOMLEFT", 5, 8)
+        styleSideBtn(nb, selected == "general" and activeTab == "gen_add")
         nb:Show()
 
         for i = idx, #sideBtns do sideBtns[i]:Hide() end
@@ -630,27 +729,26 @@ function DA:InitConfigUI()
         local isGen = (selected == "general")
         for _, b in pairs(tabBtns) do b:Hide() end
         for _, p in pairs(pages) do p:Hide() end
-
         local defs = isGen and tabDefsGen or tabDefsAura
         for i, td in ipairs(defs) do
             local b = tabBtns[td.id]
             b:ClearAllPoints()
-            b:SetPoint("LEFT", tabBar, "LEFT", 6 + (i - 1) * 124, 0)
+            b:SetPoint("LEFT", tabBar, "LEFT", 6 + (i - 1) * 112, 0)
             setFlatActive(b, activeTab == td.id)
             b:Show()
         end
         if pages[activeTab] then pages[activeTab]:Show() end
 
-        -- Header + controles
-        local unlockText = DA.unlocked and "Travar Posicoes" or "Destravar / Mover"
+        -- Header controls
+        local unlockText = DA.unlocked and "Lock positions" or "Destravar / Mover"
         headMoveBtn.label:SetText(unlockText); setFlatActive(headMoveBtn, DA.unlocked)
         posUnlockBtn:SetText(unlockText)
         gUnlockBtn:SetText(unlockText)
 
         if isGen then
             headIcon:SetTexture(136081)
-            headTitle:SetText("Configuracoes Gerais")
-            headSub:SetText(#DA.trackedList .. " auras cadastradas  |  /da")
+            headTitle:SetText("General")
+            headSub:SetText(#DA.trackedList .. " tracked auras  ·  /da")
             headToggle:Hide(); headToggleLbl:Hide()
             slSpacing:SetValue(DevilAuraDB.spacing or 128)
             updatePreview(DA.trackedList[1], DA:GetAuraCfg(DA.trackedList[1].id), DA:GetAuraColor(DA.trackedList[1]))
@@ -660,13 +758,26 @@ function DA:InitConfigUI()
             local r, g, bl = DA:GetAuraColor(tr)
             headIcon:SetTexture(tr.fallbackIcon)
             headTitle:SetText(tr.label)
-            headSub:SetText(DevilAuraDB.enabled[tr.id] and "Rastreando buff no player" or "Desativada")
+            headSub:SetText(tr.sub or "Buff tracker")
             headToggle:Show(); headToggleLbl:Show()
             headToggle:SetChecked(DevilAuraDB.enabled[tr.id] and true or false)
 
-            for id, b in pairs(skinBtns) do setFlatActive(b, cfg.style == id) end
-            delRow:SetShown(not tr.builtin)
+            -- Atualiza miniaturas dos 20 cards com a cor atual da aura!
+            for id, card in pairs(gridBtns) do
+                local isSel = (cfg.style == id)
+                card.selected = isSel
+                if isSel then
+                    DA:CreateBackdrop(card, BG_SEL, ACCENT, 2)
+                    card.lbl:SetTextColor(unpack(TXT))
+                else
+                    DA:CreateBackdrop(card, BG_CARD, BORDER, 1)
+                    card.lbl:SetTextColor(unpack(MUTED))
+                end
+                card.thumb:SetVertexColor(r, g, bl, 0.92)
+                if card.thumbR then card.thumbR:SetVertexColor(r, g, bl, 0.92) end
+            end
 
+            delRow:SetShown(not tr.builtin)
             slScale:SetValue(cfg.scale)
             slAlpha:SetValue(math.floor(cfg.alpha * 100 + 0.5))
             slWarn:SetValue(cfg.warnAt)
@@ -678,7 +789,7 @@ function DA:InitConfigUI()
             cbMir:SetChecked(cfg.autoMirror)
 
             local sv = DevilAuraDB.positions[tr.id]
-            posInfo:SetText(sv and ("Posicao salva: X = " .. sv.x .. ", Y = " .. sv.y) or "Posicao: padrao (arraste destravada para salvar)")
+            posInfo:SetText(sv and ("Saved position: X = " .. sv.x .. ", Y = " .. sv.y) or "Position: default (unlock to drag)")
             updatePreview(tr, cfg, r, g, bl)
         end
     end

@@ -2,7 +2,7 @@ local ADDON_NAME, DA = ...
 DA = DA or {}
 _G.DevilAura = DA
 
-DA.VERSION = "1.1.0"
+DA.VERSION = "1.2.0"
 DA.MEDIA = "Interface\\AddOns\\" .. (ADDON_NAME or "DevilAura") .. "\\Media\\Textures\\"
 DA.unlocked = false
 DA.testUntil = 0
@@ -12,7 +12,7 @@ DA.configOpen = false
 local TEX = DA.MEDIA
 
 local DEFAULTS = {
-    style = "arc",       -- "arc" | "ice" | "crystal" | "shield" | "bar"
+    style = "sidebars",  -- "sidebars" | "arc" | "ice" | "crystal" | "shield" | "bar" | ...
     scale = 1.0,
     alpha = 0.94,
     warnAt = 3.0,
@@ -22,7 +22,7 @@ local DEFAULTS = {
     showText = true,
     gradient = true,
     reverse = false,
-    autoMirror = true,   -- espelha automaticamente esquerda/direita nos arcos
+    autoMirror = true,
     enabled = {
         rejuv = true,
         regrowth = true,
@@ -31,26 +31,61 @@ local DEFAULTS = {
     },
     colors = {},
     positions = {},
-    auraCfg = {},        -- [id] = overrides opcionais por aura (skin, scale, alpha, etc.)
+    auraCfg = {},
     customSpells = {},
 }
 
--- Skins exatas do MageProcs Barrier.lua (adaptadas para qualquer classe/buff)
+-- Todas as auras/skins (incluindo as barras finas verticais + todas as texturas do MageProcs)
 DA.STYLE_DEFS = {
-    { id = "arc",     label = "Arco Curvo" },
-    { id = "ice",     label = "Arco Gelo" },
-    { id = "crystal", label = "Arco Cristal" },
-    { id = "shield",  label = "Escudo Emblema" },
-    { id = "bar",     label = "Barra Fina" },
+    -- Linha 1: Escudos & Barras drenando
+    { id = "sidebars",  label = "Side bars",    kind = "vbar",    tex = "bar",           w = 10,  h = 112 },
+    { id = "arc",       label = "Arcs",         kind = "shield",  tex = "shieldarc",     mirror = "shieldarcl",     w = 60,  h = 128 },
+    { id = "ice",       label = "Ice arc",      kind = "shield",  tex = "shieldice",     mirror = "shieldicel",     w = 60,  h = 128 },
+    { id = "crystal",   label = "Crystal",      kind = "shield",  tex = "shieldcrystal", mirror = "shieldcrystall", w = 72,  h = 152 },
+    { id = "bar",       label = "Progress bar", kind = "hbar",    tex = "bar",           w = 156, h = 18 },
+    -- Linha 2: Auras circulares & magicas
+    { id = "shield",    label = "Shield",       kind = "shield",  tex = "shield",        w = 56,  h = 56 },
+    { id = "crescent",  label = "Crescent",     kind = "aura",    tex = "crescent",      w = 120, h = 120 },
+    { id = "ring",      label = "Ring",         kind = "aura",    tex = "ring",          w = 110, h = 110 },
+    { id = "sigil",     label = "Sigil",        kind = "aura",    tex = "sigil",         w = 118, h = 118, spin = true },
+    { id = "runes",     label = "Rune circle",  kind = "aura",    tex = "runes",         w = 118, h = 118, spin = true },
+    -- Linha 3: Efeitos & Procs
+    { id = "spark",     label = "Starburst",    kind = "aura",    tex = "spark",         w = 108, h = 108 },
+    { id = "flame",     label = "Flames",       kind = "aura",    tex = "flame",         w = 108, h = 108 },
+    { id = "frost",     label = "Frost",        kind = "aura",    tex = "snowflake",     w = 108, h = 108, spin = true },
+    { id = "diamond",   label = "Diamond",      kind = "aura",    tex = "diamond",       w = 96,  h = 96 },
+    { id = "orb",       label = "Orb",          kind = "aura",    tex = "orb",           w = 92,  h = 92 },
+    -- Linha 4: Minimalistas & Molduras
+    { id = "hexframe",  label = "Hex frame",    kind = "aura",    tex = "hexframe",      w = 94,  h = 94 },
+    { id = "frame",     label = "Icon glow",    kind = "aura",    tex = "frame",         w = 84,  h = 84 },
+    { id = "chevron",   label = "Chevrons",     kind = "aura",    tex = "chevron",       w = 92,  h = 92 },
+    { id = "wave",      label = "Halo",         kind = "aura",    tex = "wave",          w = 118, h = 64 },
+    { id = "beam",      label = "Beam",         kind = "aura",    tex = "beam",          w = 136, h = 42 },
 }
 
-local SKINS = {
-    arc     = { w = 60,  h = 128, fill = TEX .. "shieldarc",     mirror = TEX .. "shieldarcl",     vertical = true,  text = "below",  tsize = 15, track = 0.35, glowMulW = 2.4, glowMulH = 1.5, glowA = 0.16 },
-    ice     = { w = 60,  h = 128, fill = TEX .. "shieldice",     mirror = TEX .. "shieldicel",     vertical = true,  text = "below",  tsize = 15, track = 0.32, glowMulW = 2.4, glowMulH = 1.5, glowA = 0.28 },
-    crystal = { w = 72,  h = 152, fill = TEX .. "shieldcrystal", mirror = TEX .. "shieldcrystall", vertical = true,  text = "below",  tsize = 16, track = 0.30, glowMulW = 2.5, glowMulH = 1.5, glowA = 0.28 },
-    shield  = { w = 56,  h = 56,  fill = TEX .. "shield",        mirror = nil,                     vertical = true,  text = "center", tsize = 15, track = 0.35, glowMulW = 2.1, glowMulH = 2.1, glowA = 0.22 },
-    bar     = { w = 156, h = 18,  fill = TEX .. "bar",           mirror = nil,                     vertical = false, text = "center", tsize = 12, track = 0.30, back = true, glowMulW = 1.35, glowMulH = 2.5, glowA = 0.18 },
-}
+local SKINS = {}
+for i = 1, #DA.STYLE_DEFS do
+    local sd = DA.STYLE_DEFS[i]
+    SKINS[sd.id] = {
+        id = sd.id,
+        label = sd.label,
+        kind = sd.kind,
+        fill = TEX .. sd.tex,
+        mirror = sd.mirror and (TEX .. sd.mirror) or nil,
+        w = sd.w,
+        h = sd.h,
+        vertical = (sd.kind == "shield" or sd.kind == "vbar"),
+        text = (sd.kind == "hbar" or sd.id == "shield") and "center" or "below",
+        tsize = (sd.kind == "hbar") and 12 or 15,
+        track = (sd.kind == "aura") and 0.16 or 0.34,
+        back = (sd.kind == "hbar" or sd.kind == "vbar"),
+        glowMulW = (sd.kind == "hbar") and 1.35 or 2.2,
+        glowMulH = (sd.kind == "hbar") and 2.4 or 1.6,
+        glowA = (sd.kind == "aura") and 0.28 or 0.20,
+        spin = sd.spin or false,
+    }
+end
+DA.SKINS = SKINS
 
 DA.COLOR_PRESETS = {
     { 0.29, 0.87, 0.50 }, -- Verde esmeralda
@@ -66,6 +101,7 @@ local BUILTIN_TRACKED = {
     {
         id = "rejuv",
         label = "Rejuvenation",
+        sub = "Druid · HoT",
         names = { ["Rejuvenation"] = true, ["Rejuvenescimento"] = true },
         fallbackIcon = 136081,
         color = { 0.29, 0.87, 0.50 },
@@ -75,6 +111,7 @@ local BUILTIN_TRACKED = {
     {
         id = "regrowth",
         label = "Regrowth",
+        sub = "Druid · HoT",
         names = { ["Regrowth"] = true, ["Recrescimento"] = true },
         fallbackIcon = 136085,
         color = { 0.95, 0.83, 0.48 },
@@ -84,6 +121,7 @@ local BUILTIN_TRACKED = {
     {
         id = "thorns",
         label = "Thorns",
+        sub = "Druid · Buff",
         names = { ["Thorns"] = true, ["Espinhos"] = true },
         fallbackIcon = 136104,
         color = { 0.96, 0.62, 0.22 },
@@ -93,6 +131,7 @@ local BUILTIN_TRACKED = {
     {
         id = "barkskin",
         label = "Barkskin",
+        sub = "Druid · Defensivo",
         names = { ["Barkskin"] = true, ["Pele de Arvore"] = true, ["Pele de Árvore"] = true },
         fallbackIcon = 136097,
         color = { 0.40, 0.91, 0.98 },
@@ -118,6 +157,7 @@ local function lightColor(r, g, b, k)
     k = k or 0.6
     return r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k
 end
+DA.LightColor = lightColor
 
 local function fontFile()
     if GameFontNormal and GameFontNormal.GetFont then
@@ -126,6 +166,7 @@ local function fontFile()
     end
     return "Fonts\\FRIZQT__.TTF"
 end
+DA.FontFile = fontFile
 
 local function trim(s)
     if not s then return "" end
@@ -134,7 +175,7 @@ end
 
 function DA:Print(msg)
     if DEFAULT_CHAT_FRAME then
-        DEFAULT_CHAT_FRAME:AddMessage("|cFF4ADE80[DevilAura]|r " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cFFB880FF[DevilAura]|r " .. tostring(msg))
     end
 end
 
@@ -161,7 +202,7 @@ function DA:GetAuraCfg(id)
     local db = DevilAuraDB
     local ov = db and db.auraCfg and db.auraCfg[id]
     return {
-        style      = (ov and ov.style)      or (db and db.style)      or "arc",
+        style      = (ov and ov.style)      or (db and db.style)      or "sidebars",
         scale      = (ov and ov.scale)      or (db and db.scale)      or 1.0,
         alpha      = (ov and ov.alpha)      or (db and db.alpha)      or 0.94,
         warnAt     = (ov and ov.warnAt)     or (db and db.warnAt)     or 3.0,
@@ -197,10 +238,6 @@ function DA:ApplyAuraCfgToAll(srcId)
     self:ApplyLayout()
     self:Print("Estilo aplicado em |cFF4ADE80todas as auras|r!")
 end
-
-DA.SKINS = SKINS
-DA.FontFile = fontFile
-DA.LightColor = lightColor
 
 function DA:CycleAuraColor(id)
     local cur = DevilAuraDB.colors[id]
@@ -246,6 +283,7 @@ local function rebuildTrackedIndex()
                 local tr = {
                     id = cs.id,
                     label = cs.label,
+                    sub = "Custom · Buff",
                     names = { [cs.label] = true },
                     fallbackIcon = cs.icon or 134400,
                     color = cs.color or { 0.66, 0.55, 0.98 },
@@ -285,7 +323,6 @@ local function getDefaultPos(idx, style, spacing)
     return side * (spacing + rank * 76), -20
 end
 
--- Conversao exata com effectiveScale: nunca pula ao travar/destravar!
 local function saveWidgetPos(id, frame)
     local eff = frame:GetEffectiveScale()
     local uEff = UIParent:GetEffectiveScale()
@@ -301,7 +338,6 @@ local function saveWidgetPos(id, frame)
     end
 end
 
--- Constroi um widget fiel ao Barrier.lua do MageProcs
 local function buildAuraWidget(tr)
     local holder = CreateFrame("Frame", "DevilAuraWidget_" .. tr.id, UIParent, "BackdropTemplate")
     holder:SetSize(60, 128)
@@ -325,35 +361,41 @@ local function buildAuraWidget(tr)
         end
     end)
 
-    -- Glow atras da textura (ADD)
     local glow = holder:CreateTexture(nil, "BACKGROUND")
     glow:SetTexture(TEX .. "glow")
     glow:SetBlendMode("ADD")
     glow:SetPoint("CENTER", holder, "CENTER", 0, 0)
 
-    -- Fundo escuro apenas no estilo "bar"
     local back = holder:CreateTexture(nil, "BACKGROUND")
-    back:SetColorTexture(0, 0, 0, 0.62)
+    back:SetColorTexture(0, 0, 0, 0.58)
     back:SetPoint("TOPLEFT", holder, "TOPLEFT", -1, 1)
     back:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 1, -1)
     back:Hide()
 
-    -- Trilha esmaecida da parte ja consumida
     local track = holder:CreateTexture(nil, "BORDER")
     track:SetAllPoints(holder)
 
-    -- StatusBar com a arte curva/emblema/barra real do MageProcs
     local bar = CreateFrame("StatusBar", nil, holder)
     bar:SetAllPoints(holder)
     bar:SetMinMaxValues(0, 1)
     bar:SetValue(1)
 
-    -- Layer superior para texto e icone
+    local auraTex = holder:CreateTexture(nil, "ARTWORK")
+    auraTex:SetAllPoints(holder)
+    auraTex:SetBlendMode("ADD")
+    auraTex:Hide()
+
+    -- Animacao nativa de rotacao para sigil/runes/frost (zero custo Lua por frame!)
+    local spinAG = auraTex:CreateAnimationGroup()
+    spinAG:SetLooping("REPEAT")
+    local rot = spinAG:CreateAnimation("Rotation")
+    rot:SetDegrees(360)
+    rot:SetDuration(14)
+
     local top = CreateFrame("Frame", nil, holder)
     top:SetAllPoints(holder)
     top:SetFrameLevel(bar:GetFrameLevel() + 3)
 
-    -- Icone circular com mascara do MageProcs (ou fallback quadrado limpo)
     local icon = top:CreateTexture(nil, "ARTWORK")
     icon:SetSize(24, 24)
     icon:SetPoint("BOTTOM", holder, "TOP", 0, 4)
@@ -368,14 +410,12 @@ local function buildAuraWidget(tr)
         icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     end
 
-    -- Tempo restante (OUTLINE nitido, estilo MageProcs)
     local timer = top:CreateFontString(nil, "OVERLAY")
     timer:SetFont(fontFile(), 15, "OUTLINE")
     timer:SetShadowOffset(1, -1)
     timer:SetShadowColor(0, 0, 0, 0.85)
     timer:SetText("0.0")
 
-    -- Tag visivel somente quando destravado
     local dragTag = top:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     dragTag:SetPoint("BOTTOM", icon, "TOP", 0, 3)
     dragTag:SetText(tr.label)
@@ -390,6 +430,8 @@ local function buildAuraWidget(tr)
         back = back,
         track = track,
         bar = bar,
+        auraTex = auraTex,
+        spinAG = spinAG,
         icon = icon,
         timer = timer,
         dragTag = dragTag,
@@ -469,18 +511,22 @@ local function refreshAuraCache()
 end
 
 local function applyBarColor(w, d, r, g, b, glowA, cfg)
-    local lr, lg, lb = lightColor(r, g, b, 0.6)
-    local tex = w.bar:GetStatusBarTexture()
-    local graded = false
-    local useGrad = cfg and cfg.gradient or (DevilAuraDB.gradient ~= false)
-    local useRev = cfg and cfg.reverse or (DevilAuraDB.reverse == true)
-    if useGrad and CreateColor and tex and tex.SetGradient then
-        local from, to = CreateColor(lr, lg, lb, 1), CreateColor(r, g, b, 1)
-        if useRev then from, to = to, from end
-        graded = pcall(tex.SetGradient, tex, d.vertical and "VERTICAL" or "HORIZONTAL", from, to)
-    end
-    if not graded and tex then
-        tex:SetVertexColor(r, g, b)
+    if d.kind == "aura" then
+        w.auraTex:SetVertexColor(r, g, b, 0.95)
+    else
+        local lr, lg, lb = lightColor(r, g, b, 0.6)
+        local tex = w.bar:GetStatusBarTexture()
+        local graded = false
+        local useGrad = cfg and cfg.gradient or (DevilAuraDB.gradient ~= false)
+        local useRev = cfg and cfg.reverse or (DevilAuraDB.reverse == true)
+        if useGrad and CreateColor and tex and tex.SetGradient then
+            local from, to = CreateColor(lr, lg, lb, 1), CreateColor(r, g, b, 1)
+            if useRev then from, to = to, from end
+            graded = pcall(tex.SetGradient, tex, d.vertical and "VERTICAL" or "HORIZONTAL", from, to)
+        end
+        if not graded and tex then
+            tex:SetVertexColor(r, g, b)
+        end
     end
     w.track:SetVertexColor(r * 0.55, g * 0.55, b * 0.55)
     w.glow:SetVertexColor(r, g, b)
@@ -499,8 +545,8 @@ function DA:ApplyLayout()
         local w = widgets[tr.id]
         local holder = w.holder
         local cfg = self:GetAuraCfg(tr.id)
-        local style = cfg.style or "arc"
-        local d = SKINS[style] or SKINS.arc
+        local style = cfg.style or "sidebars"
+        local d = SKINS[style] or SKINS.sidebars
         local cr, cg, cb = self:GetAuraColor(tr)
 
         holder:SetScale(cfg.scale or 1.0)
@@ -517,7 +563,6 @@ function DA:ApplyLayout()
         end
         holder:SetPoint("CENTER", UIParent, "CENTER", x, y)
 
-        -- Espelhamento automatico esquerda/direita (como os arcos do MageProcs!)
         local useMirror = cfg.autoMirror and (x < 0) and d.mirror ~= nil
         local art = useMirror and d.mirror or d.fill
 
@@ -527,10 +572,27 @@ function DA:ApplyLayout()
         w.glow:SetSize(d.w * d.glowMulW, d.h * d.glowMulH)
         w.glow:SetShown(cfg.showGlow)
 
-        w.bar:SetOrientation(d.vertical and "VERTICAL" or "HORIZONTAL")
-        w.bar:SetStatusBarTexture(art)
-        w.bar:SetStatusBarColor(1, 1, 1, 1)
-        pcall(w.bar.SetReverseFill, w.bar, cfg.reverse)
+        if d.kind == "aura" then
+            w.bar:Hide()
+            w.track:SetShown(false)
+            w.auraTex:SetTexture(art)
+            w.auraTex:Show()
+            if d.spin then
+                if not w.spinAG:IsPlaying() then w.spinAG:Play() end
+            else
+                w.spinAG:Stop()
+                w.auraTex:SetRotation(0)
+            end
+        else
+            w.auraTex:Hide()
+            w.spinAG:Stop()
+            w.track:SetShown(true)
+            w.bar:SetOrientation(d.vertical and "VERTICAL" or "HORIZONTAL")
+            w.bar:SetStatusBarTexture(art)
+            w.bar:SetStatusBarColor(1, 1, 1, 1)
+            pcall(w.bar.SetReverseFill, w.bar, cfg.reverse)
+            w.bar:Show()
+        end
 
         applyBarColor(w, d, cr, cg, cb, d.glowA, cfg)
         w.lastWarn = false
@@ -541,6 +603,9 @@ function DA:ApplyLayout()
         if style == "bar" then
             w.icon:SetSize(22, 22)
             w.icon:SetPoint("RIGHT", holder, "LEFT", -6, 0)
+        elseif d.kind == "aura" then
+            w.icon:SetSize(30, 30)
+            w.icon:SetPoint("CENTER", holder, "CENTER", 0, 0)
         else
             w.icon:SetSize(26, 26)
             w.icon:SetPoint("BOTTOM", holder, "TOP", 0, 4)
@@ -557,7 +622,7 @@ function DA:ApplyLayout()
 
         w.dragTag:SetTextColor(cr, cg, cb, 1)
         w.dragTag:ClearAllPoints()
-        if cfg.showIcon and style ~= "bar" then
+        if cfg.showIcon and style ~= "bar" and d.kind ~= "aura" then
             w.dragTag:SetPoint("BOTTOM", w.icon, "TOP", 0, 3)
         else
             w.dragTag:SetPoint("BOTTOM", holder, "TOP", 0, 4)
@@ -566,7 +631,7 @@ function DA:ApplyLayout()
         if DA.unlocked and db.enabled[tr.id] then
             holder:EnableMouse(true)
             holder:SetBackdropColor(0.08, 0.22, 0.14, 0.25)
-            holder:SetBackdropBorderColor(0.29, 0.87, 0.50, 0.85)
+            holder:SetBackdropBorderColor(0.72, 0.50, 1.0, 0.85)
             w.dragTag:Show()
         else
             holder:EnableMouse(false)
@@ -594,7 +659,7 @@ local function updateVisuals()
                 w.holder:Hide()
             else
                 local cfg = DA:GetAuraCfg(tr.id)
-                local d = SKINS[cfg.style or "arc"] or SKINS.arc
+                local d = SKINS[cfg.style or "sidebars"] or SKINS.sidebars
                 local warnAt = cfg.warnAt or 3.0
                 local c = activeCache[tr.id]
                 local isReal = c and c.active and c.expirationTime > now
@@ -630,14 +695,21 @@ local function updateVisuals()
                         w.icon:SetTexture(icon)
                     end
 
-                    w.bar:SetValue(pct)
+                    if d.kind == "aura" then
+                        w.auraTex:SetAlpha(0.35 + 0.65 * pct)
+                    else
+                        w.bar:SetValue(pct)
+                    end
 
                     local warn = rem <= warnAt
                     if warn then
-                        -- Durante pulso de alerta: usa SetVertexColor/SetAlpha direto (ZERO CreateColor/pcall no loop!)
                         local wr, wg, wb = 1.0, 0.32 + (pulse * 0.35), 0.18
-                        local tex = w.bar:GetStatusBarTexture()
-                        if tex then tex:SetVertexColor(wr, wg, wb) end
+                        if d.kind == "aura" then
+                            w.auraTex:SetVertexColor(wr, wg, wb, 0.65 + 0.35 * pulse)
+                        else
+                            local tex = w.bar:GetStatusBarTexture()
+                            if tex then tex:SetVertexColor(wr, wg, wb) end
+                        end
                         w.track:SetVertexColor(wr * 0.5, wg * 0.5, wb * 0.5)
                         w.glow:SetVertexColor(wr, wg, wb)
                         w.glow:SetAlpha(d.glowA + 0.25 * pulse)
@@ -645,7 +717,6 @@ local function updateVisuals()
                         w.lastWarn = true
                         w.colorDirty = true
                     elseif w.lastWarn or w.colorDirty then
-                        -- Restaura gradiente/cor normal apenas UMA vez ao sair do alerta
                         local cr, cg, cb = DA:GetAuraColor(tr)
                         applyBarColor(w, d, cr, cg, cb, d.glowA, cfg)
                         w.lastWarn = false
@@ -676,7 +747,7 @@ end
 local elapsedSum = 0
 local function onUpdateTick(_, elapsed)
     elapsedSum = elapsedSum + elapsed
-    if elapsedSum >= 0.04 then -- 25 FPS suave e ultra leve
+    if elapsedSum >= 0.04 then
         elapsedSum = 0
         updateVisuals()
     end
@@ -742,6 +813,7 @@ function DA:RemoveCustomSpell(id)
     DevilAuraDB.enabled[id] = nil
     DevilAuraDB.positions[id] = nil
     DevilAuraDB.colors[id] = nil
+    DevilAuraDB.auraCfg[id] = nil
     if widgets[id] then
         widgets[id].holder:Hide()
     end
@@ -795,7 +867,7 @@ local function initAddon()
         DA:InitConfigUI()
     end
 
-    DA:Print("v" .. DA.VERSION .. " (layout MageProcs) carregado! Digite |cFF67E8F9/da|r para configurar.")
+    DA:Print("v" .. DA.VERSION .. " (MageProcs completo) carregado! Digite |cFFB880FF/da|r para abrir.")
 end
 
 local boot = CreateFrame("Frame")
