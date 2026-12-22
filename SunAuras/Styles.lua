@@ -726,31 +726,41 @@ end
 function B.sidebars(f, s)
     local pulse, over, top = Layers(f)
     local H = 150
-    local troughs, fills, caps, parts = {}, {}, {}, {}
+    local troughs, caps, parts = {}, {}, {}
     for i, x in ipairs({ -74, 74 }) do
         local tr = Solid(over, "BACKGROUND", 8, H, 0, 0, 0, 0.55)
         tr:SetPoint("CENTER", f, "CENTER", x, 0)
-        local sb = CreateFrame("StatusBar", nil, over)
-        sb:SetSize(6, H - 2)
-        sb:SetPoint("BOTTOM", tr, "BOTTOM", 0, 1)
-        sb:SetOrientation("VERTICAL")
-        sb:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
-        sb:SetMinMaxValues(0, 1)
-        sb:SetValue(1)
-        local fl = sb:GetStatusBarTexture()
-        local cap = Tex(pulse, TEX .. "glow", 34, 34, "OVERLAY", "ADD")
-        cap:SetPoint("CENTER", fl, "TOP", 0, 0)
-        troughs[i], fills[i], caps[i] = tr, sb, cap
+        troughs[i] = tr
         parts[i] = { tr, x }
     end
+
+    -- Left bar: real vertical StatusBar (can be driven natively by Blizzard SetDurationBar in combat!)
+    local sbL = CreateFrame("StatusBar", nil, over)
+    sbL:SetSize(6, H - 2)
+    sbL:SetPoint("BOTTOM", troughs[1], "BOTTOM", 0, 1)
+    sbL:SetOrientation("VERTICAL")
+    sbL:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+    sbL:SetMinMaxValues(0, 1)
+    sbL:SetValue(1)
+    local flL = sbL:GetStatusBarTexture()
+
+    -- Right bar: texture whose TOP anchors directly to flL's TOP, so BOTH bars drain in C++ lockstep even in combat!
+    local flR = Solid(over, "ARTWORK", 6, H - 2, 1, 1, 1, 1)
+    flR:SetPoint("BOTTOMLEFT", troughs[2], "BOTTOMLEFT", 1, 1)
+    flR:SetPoint("BOTTOMRIGHT", troughs[2], "BOTTOMRIGHT", -1, 1)
+    flR:SetPoint("TOP", flL, "TOP", 0, 0)
+
+    caps[1] = Tex(pulse, TEX .. "glow", 34, 34, "OVERLAY", "ADD")
+    caps[1]:SetPoint("CENTER", flL, "TOP", 0, 0)
+    caps[2] = Tex(pulse, TEX .. "glow", 34, 34, "OVERLAY", "ADD")
+    caps[2]:SetPoint("CENTER", flR, "TOP", 0, 0)
+
     Sides(f, s, parts)
-    s.right[#s.right + 1] = fills[2]
+    s.right[#s.right + 1] = flR
     s.right[#s.right + 1] = caps[2]
-    s.sideBars = fills
+    s.sideBars = { sbL }
     local glow = Tex(pulse, TEX .. "glow", 130, 130, "BACKGROUND", "ADD")
     glow:SetAlpha(0.5)
-    -- The glow in the middle goes with the icon (asked for on CurseForge, 1.13.0: "for Side bars,
-    -- an option to remove the center orb"): "Show the icon" off leaves the two bars alone
     s.icons[#s.icons + 1] = glow
     Icon(s, over, 50)
     s.pulse = pulse
@@ -759,17 +769,17 @@ function B.sidebars(f, s)
     s.labelY = -92
     local lastV
     s.SetColor = function(r, g, b)
-        fills[1]:SetStatusBarColor(r, g, b, 1)
-        fills[2]:SetStatusBarColor(r, g, b, 1)
+        sbL:SetStatusBarColor(r, g, b, 1)
+        flR:SetVertexColor(r, g, b, 1)
         Tint(caps, Light(r, g, b))
         glow:SetVertexColor(r, g, b)
     end
     s.Animate = function(_, rem, _, dur)
+        if s.gameDrivenBar then return end
         local v = (rem and dur and dur > 0) and max(0, min(1, rem / dur)) or 1
         if lastV == nil or abs(v - lastV) > 0.002 then
             lastV = v
-            fills[1]:SetValue(v)
-            fills[2]:SetValue(v)
+            sbL:SetValue(v)
         end
     end
 end

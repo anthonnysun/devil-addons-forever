@@ -492,6 +492,12 @@ local function Art(slot, a, cfg, plan, look)
     if s.pulse then s.pulse:SetAlpha(s.pA + s.pB) end
     if s.Animate then pcall(s.Animate, 0, nil, 1, nil, nil) end
     if art.ag and not art.ag:IsPlaying() then pcall(art.ag.Play, art.ag) end
+    -- Bind Side bars' StatusBar natively to Blizzard's duration bar so it drains even in combat!
+    if s.sideBars and s.sideBars[1] and slot.bar and type(slot.bar.SetDurationBar) == "function" then
+        local dir = Enum and Enum.StatusBarTimerDirection and Enum.StatusBarTimerDirection.RemainingTime or 1
+        local okBar = pcall(slot.bar.SetDurationBar, slot.bar, s.sideBars[1], { direction = dir })
+        if okBar then s.gameDrivenBar = true end
+    end
     -- Its moving parts too (the diamond, the sparks, the runes...): run by the game, they keep
     -- moving in combat (reported on 1.12.0: "the diamonds stay frozen")
     pcall(Styles.PlayLoops, s)
