@@ -453,16 +453,30 @@ local function card(def, x, cy)
         for k, o in pairs(previews) do o.frame:SetShown(usable and k == id) end
         if usable and not s and not pending[id] then
             pending[id] = true
-            queue[#queue + 1] = function()
+            local function buildCard()
                 local holder = CreateFrame("Frame", nil, b)
                 holder:SetSize(Styles.BASE_W, Styles.BASE_H)
                 holder:SetScale(CARD_SCALE)
+                holder:SetFrameLevel(b:GetFrameLevel() + 2)
                 holder:SetPoint("CENTER", b, "CENTER", 0, 6 / CARD_SCALE)
                 local ok, built = pcall(Styles.Build, holder, def.key, ns.Info(key))
-                if ok then previews[id] = built else holder:Hide() end
+                if ok and built then
+                    previews[id] = built
+                    local r, g, bl = Alerts.Color(cfg)
+                    built.SetColor(r, g, bl)
+                    built.P = ns.Info(key)
+                    built.Refresh()
+                    Styles.SetIconShown(built, cfg.showIcon)
+                    Styles.SetSpread(built, cfg.spread)
+                    Styles.Preview(built, 0, false)
+                    holder:Show()
+                else
+                    holder:Hide()
+                    U.Debug("stylecard", "Style preview failed (%s): %s", tostring(def.key), tostring(built))
+                end
                 b.refresh()
             end
-            page:SetScript("OnUpdate", drain)
+            buildCard()
         end
         if s then
             local r, g, bl = Alerts.Color(cfg)

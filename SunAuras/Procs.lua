@@ -501,10 +501,27 @@ function ns.UpdateInfo()
             end
         end
         -- The spell to press, or the proc's own icon when the player chose it (and the client has it).
-        -- A buff of the player's own known by its name: the icon of the ID learned for it
+        -- A buff of the player's own known by its name: the icon of the ID learned for it, OR live lookup by spell name!
         local iconId = (#p.iconSpells > 0) and (U.Resolve(p.iconSpells) or p.iconSpells[#p.iconSpells]) or nil
         if not iconId and p.custom and ns.db and type(ns.db.stackIds[p.key]) == "table" then iconId = ns.db.stackIds[p.key][1] end
         local spellIcon = U.SpellIcon(iconId)
+        if not spellIcon and p.custom and p.customName then
+            if C_Spell and C_Spell.GetSpellInfo then
+                local ok, info = pcall(C_Spell.GetSpellInfo, p.customName)
+                if ok and info then
+                    if info.iconID then spellIcon = info.iconID end
+                    if info.spellID and ns.db and type(ns.db.stackIds) == "table" and not ns.db.stackIds[p.key] then
+                        ns.db.stackIds[p.key] = { info.spellID }
+                    end
+                end
+            elseif C_Spell and C_Spell.GetSpellTexture then
+                local ok, tex = pcall(C_Spell.GetSpellTexture, p.customName)
+                if ok and tex then spellIcon = tex end
+            elseif GetSpellInfo then
+                local _, _, tex = GetSpellInfo(p.customName)
+                if tex then spellIcon = tex end
+            end
+        end
         local procIcon = p.procIcon and U.SpellIcon(p.procIcon[1])
         if p.procIcon and not procIcon then U.RequestSpell(p.procIcon[1]) end
         i.spellIcon, i.procIcon = spellIcon or i.spellIcon, procIcon or i.procIcon
