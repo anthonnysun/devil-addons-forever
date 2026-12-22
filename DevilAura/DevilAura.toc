@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: |cFF4ADE80DevilAura|r
+## Notes: Auras de escudo curvas (estilo MageProcs) para qualquer classe e qualquer buff/HoT no WoW: Forever.
+## Author: DevilAura
+## Version: 1.0.0
+## SavedVariables: DevilAuraDB
+
+DevilAura.lua
+ConfigUI.lua
