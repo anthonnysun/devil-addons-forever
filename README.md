@@ -7,8 +7,7 @@ Coleção de addons Lua feitos sob medida para **World of Warcraft: Forever** (`
 | Projeto | Tipo | Descrição | Comando |
 |---|---|---|---|
 | **DevilHUD** | Addon Lua | HUD de Druida com temas *Wildshape*, slots dinâmicos (`6–30` por linha), aba `General` no Spellbook e suporte a **skills/buffs/debuffs/HoTs/itens customizados**. | `/devilhud` ou `/dhud` |
-| **SunAuras** | Addon Lua | Clone 1:1 do motor visual completo de alertas (`MageProcs`) **desbloqueado para todas as classes** — permite adicionar e rastrear qualquer buff/aura customizada com todas as animações, sons e `Live preview`. | `/sunauras` ou `/sa` |
-| **DevilAura** | Addon Lua | Alternativa ultra-leve com escudos curvos drenando (`Side bars`, `Arcs`, `Ice arc`, `Crystal`, `Progress bar` + 19 estilos) e movimento independente por aura. | `/da` |
+| **DevilAura** | Addon Lua | Auras de escudo curvas e barras verticais (`Side bars`, `Arcs`, `Ice arc`, `Crystal`, `Progress bar` + 19 estilos), movimento independente por buff e suporte a qualquer classe. | `/da` |
 
 ## Instalação dos Addons
 
@@ -20,7 +19,6 @@ Copie a pasta do addon desejado para:
 
 Exemplo:
 - `Interface\AddOns\DevilHUD\DevilHUD.toc`
-- `Interface\AddOns\SunAuras\SunAuras.toc`
 - `Interface\AddOns\DevilAura\DevilAura.toc`
 
 Depois rode `/reload` dentro do jogo.
