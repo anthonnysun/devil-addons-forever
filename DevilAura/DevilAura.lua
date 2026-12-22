@@ -2,10 +2,11 @@ local ADDON_NAME, DA = ...
 DA = DA or {}
 _G.DevilAura = DA
 
-DA.VERSION = "1.2.1"
+DA.VERSION = "1.3.0"
 DA.MEDIA = "Interface\\AddOns\\" .. (ADDON_NAME or "DevilAura") .. "\\Media\\Textures\\"
 DA.unlocked = false
 DA.testUntil = 0
+DA.testOnlyId = nil
 DA.configOpen = false
 
 -- Nunca usar "TRILINEAR" no cliente Forever (evita crash do cliente)
@@ -397,12 +398,42 @@ local function buildAuraWidget(tr)
     auraTex:SetBlendMode("ADD")
     auraTex:Hide()
 
-    -- Animacao nativa de rotacao para sigil/runes/frost (zero custo Lua por frame!)
+    -- Segunda camada brilhante branca/clara (core incandescente igual ao MageProcs!)
+    local auraCore = holder:CreateTexture(nil, "OVERLAY")
+    auraCore:SetPoint("CENTER", holder, "CENTER", 0, 0)
+    auraCore:SetSize(72, 72)
+    auraCore:SetBlendMode("ADD")
+    auraCore:Hide()
+
+    -- Animacao nativa de rotacao (sigil/runes/frost/starburst) - ZERO custo Lua por frame!
     local spinAG = auraTex:CreateAnimationGroup()
     spinAG:SetLooping("REPEAT")
     local rot = spinAG:CreateAnimation("Rotation")
     rot:SetDegrees(360)
-    rot:SetDuration(14)
+    rot:SetDuration(12)
+
+    -- Animacao nativa de respiracao/pulso (Swell + Fade) igual ao MageProcs!
+    local pulseAG = auraCore:CreateAnimationGroup()
+    pulseAG:SetLooping("BOUNCE")
+    local pScale = pulseAG:CreateAnimation("Scale")
+    pScale:SetScaleFrom(0.88, 0.88)
+    pScale:SetScaleTo(1.18, 1.18)
+    pScale:SetDuration(0.85)
+    local pAlpha = pulseAG:CreateAnimation("Alpha")
+    pAlpha:SetFromAlpha(0.55)
+    pAlpha:SetToAlpha(1.0)
+    pAlpha:SetDuration(0.85)
+
+    local glowAG = glow:CreateAnimationGroup()
+    glowAG:SetLooping("BOUNCE")
+    local gScale = glowAG:CreateAnimation("Scale")
+    gScale:SetScaleFrom(0.90, 0.90)
+    gScale:SetScaleTo(1.16, 1.16)
+    gScale:SetDuration(1.15)
+    local gAlpha = glowAG:CreateAnimation("Alpha")
+    gAlpha:SetFromAlpha(0.45)
+    gAlpha:SetToAlpha(1.0)
+    gAlpha:SetDuration(1.15)
 
     local top = CreateFrame("Frame", nil, holder)
     top:SetAllPoints(holder)
@@ -443,7 +474,10 @@ local function buildAuraWidget(tr)
         track = track,
         bar = bar,
         auraTex = auraTex,
+        auraCore = auraCore,
         spinAG = spinAG,
+        pulseAG = pulseAG,
+        glowAG = glowAG,
         icon = icon,
         timer = timer,
         dragTag = dragTag,
@@ -523,10 +557,11 @@ local function refreshAuraCache()
 end
 
 local function applyBarColor(w, d, r, g, b, glowA, cfg)
+    local lr, lg, lb = lightColor(r, g, b, 0.72)
     if d.kind == "aura" then
         w.auraTex:SetVertexColor(r, g, b, 0.95)
+        w.auraCore:SetVertexColor(lr, lg, lb, 0.95)
     else
-        local lr, lg, lb = lightColor(r, g, b, 0.6)
         local tex = w.bar:GetStatusBarTexture()
         local graded = false
         local useGrad
@@ -552,8 +587,8 @@ local function applyBarColor(w, d, r, g, b, glowA, cfg)
     end
     w.track:SetVertexColor(r * 0.55, g * 0.55, b * 0.55)
     w.glow:SetVertexColor(r, g, b)
-    w.glow:SetAlpha(glowA)
-    w.timer:SetTextColor(lightColor(r, g, b, 0.72))
+    w.glow:SetAlpha(math.min(1, glowA * 1.9))
+    w.timer:SetTextColor(lightColor(r, g, b, 0.75))
 end
 
 function DA:ApplyLayout()
@@ -599,6 +634,15 @@ function DA:ApplyLayout()
             w.track:SetShown(false)
             w.auraTex:SetTexture(art)
             w.auraTex:Show()
+            w.auraCore:SetTexture(art)
+            w.auraCore:SetSize(d.w * 0.78, d.h * 0.78)
+            w.auraCore:Show()
+            if not w.pulseAG:IsPlaying() then w.pulseAG:Play() end
+            if cfg.showGlow then
+                if not w.glowAG:IsPlaying() then w.glowAG:Play() end
+            else
+                w.glowAG:Stop()
+            end
             if d.spin then
                 if not w.spinAG:IsPlaying() then w.spinAG:Play() end
             else
@@ -607,7 +651,14 @@ function DA:ApplyLayout()
             end
         else
             w.auraTex:Hide()
+            w.auraCore:Hide()
             w.spinAG:Stop()
+            w.pulseAG:Stop()
+            if cfg.showGlow then
+                if not w.glowAG:IsPlaying() then w.glowAG:Play() end
+            else
+                w.glowAG:Stop()
+            end
             w.track:SetShown(true)
             w.bar:SetOrientation(d.vertical and "VERTICAL" or "HORIZONTAL")
             w.bar:SetStatusBarTexture(art)
@@ -692,7 +743,7 @@ local function updateVisuals()
                     exp = c.expirationTime
                     icon = c.icon
                     stillActive = true
-                elseif inTest then
+                elseif inTest and (not DA.testOnlyId or DA.testOnlyId == tr.id) then
                     dur = tr.fakeDur or 15
                     if DA.unlocked or DA.configOpen then
                         local cycle = (now * 0.85 + i * 2.4) % dur
@@ -718,7 +769,7 @@ local function updateVisuals()
                     end
 
                     if d.kind == "aura" then
-                        w.auraTex:SetAlpha(0.35 + 0.65 * pct)
+                        w.auraTex:SetAlpha(0.45 + 0.55 * pct)
                     else
                         w.bar:SetValue(pct)
                     end
@@ -728,6 +779,7 @@ local function updateVisuals()
                         local wr, wg, wb = 1.0, 0.32 + (pulse * 0.35), 0.18
                         if d.kind == "aura" then
                             w.auraTex:SetVertexColor(wr, wg, wb, 0.65 + 0.35 * pulse)
+                            w.auraCore:SetVertexColor(1, 0.85, 0.72, 0.85 + 0.15 * pulse)
                         else
                             local tex = w.bar:GetStatusBarTexture()
                             if tex then tex:SetVertexColor(wr, wg, wb) end

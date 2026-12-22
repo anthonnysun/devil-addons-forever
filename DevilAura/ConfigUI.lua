@@ -306,6 +306,11 @@ function DA:InitConfigUI()
     pvAura:SetBlendMode("ADD")
     pvAura:Hide()
 
+    local pvCore = pvBox:CreateTexture(nil, "OVERLAY")
+    pvCore:SetPoint("CENTER", pvBox, "CENTER", 0, 6)
+    pvCore:SetBlendMode("ADD")
+    pvCore:Hide()
+
     local pvIcon = pvBox:CreateTexture(nil, "ARTWORK")
     pvIcon:SetSize(24, 24)
     pvIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -511,19 +516,62 @@ function DA:InitConfigUI()
     y = lookEndY
 
     ----------------------------------------------------------------------
-    -- TAB: POSITION
+    -- TAB: POSITION (1:1 com o print do MageProcs!)
     ----------------------------------------------------------------------
     local pPos = pages.pos
     y = -6
-    y = makeSection(pPos, "Independent Position", y)
+    y = makeSection(pPos, "Place", y)
     local posUnlockBtn
-    posUnlockBtn, y = makeBtn(pPos, "Move on screen", y, "Destravar / Mover", function()
+    posUnlockBtn, y = makeBtn(pPos, "On screen", y, "Place the alerts", function()
         DA.unlocked = not DA.unlocked; DA:ApplyLayout(); DA:RefreshConfigUI()
     end)
-    local _, nextYp = makeBtn(pPos, "Reset this aura", y, "Reset position", function()
+
+    local slPosX, slPosY
+    slPosX, y = makeSlider(pPos, "Across", y, -500, 500, 1, "%d", function(v)
+        if selected ~= "general" then
+            local cur = DevilAuraDB.positions[selected] or { x = 0, y = -20 }
+            DevilAuraDB.positions[selected] = { x = v, y = cur.y }
+            DA:ApplyLayout()
+        end
+    end)
+    slPosY, y = makeSlider(pPos, "Up and down", y, -400, 400, 1, "%d", function(v)
+        if selected ~= "general" then
+            local cur = DevilAuraDB.positions[selected] or { x = 0, y = -20 }
+            DevilAuraDB.positions[selected] = { x = cur.x, y = v }
+            DA:ApplyLayout()
+        end
+    end)
+
+    local _, nextYp = makeBtn(pPos, "", y, "Default place for this alert", function()
         if selected ~= "general" then DevilAuraDB.positions[selected] = nil; DA:ApplyLayout(); DA:RefreshConfigUI() end
     end)
     y = nextYp
+
+    y = makeSection(pPos, "Try it", y)
+    local _, tryY1 = makeBtn(pPos, "Preview", y, "Test this alert", function()
+        if selected ~= "general" then
+            DA.testOnlyId = selected
+            DA.testUntil = GetTime() + 12
+            DA:EnsureUpdaterRunning()
+            DA:Print("Testando alerta por 12s.")
+        end
+    end)
+    local _, tryY2 = makeBtn(pPos, "", tryY1, "Test every alert that is on", function()
+        DA.testOnlyId = nil
+        DA.testUntil = GetTime() + 12
+        DA:EnsureUpdaterRunning()
+        DA:Print("Testando todas as auras ativas por 12s.")
+    end)
+    local _, tryY3 = makeBtn(pPos, "", tryY2, "Stop test", function()
+        DA.testOnlyId = nil
+        DA.testUntil = 0
+        DA.unlocked = false
+        DA:ApplyLayout()
+        DA:EnsureUpdaterRunning()
+        DA:RefreshConfigUI()
+        DA:Print("Preview parado.")
+    end)
+    y = tryY3
 
     local delBtn
     delBtn, y = makeBtn(pPos, "Remove custom aura", y, "Delete aura", function()
@@ -536,7 +584,7 @@ function DA:InitConfigUI()
     local delRow = delBtn:GetParent()
 
     local posInfo = pPos:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    posInfo:SetPoint("TOPLEFT", 24, y - 10)
+    posInfo:SetPoint("TOPLEFT", 24, y - 6)
     posInfo:SetTextColor(unpack(MUTED))
 
     ----------------------------------------------------------------------
@@ -686,8 +734,14 @@ function DA:InitConfigUI()
             pvAura:SetTexture(art)
             pvAura:SetVertexColor(r, g, b, 0.95)
             pvAura:Show()
+            pvCore:SetSize(d.w * scale * 0.78, d.h * scale * 0.78)
+            pvCore:SetTexture(art)
+            local lr, lg, lb = DA.LightColor(r, g, b, 0.72)
+            pvCore:SetVertexColor(lr, lg, lb, 0.95)
+            pvCore:Show()
         else
             pvAura:Hide()
+            pvCore:Hide()
             pvTrack:SetSize(d.w * scale, d.h * scale)
             pvTrack:SetTexture(art)
             pvTrack:SetVertexColor(r * 0.55, g * 0.55, b * 0.55)
@@ -848,7 +902,9 @@ function DA:InitConfigUI()
             cbMir:SetChecked(cfg.autoMirror)
 
             local sv = DevilAuraDB.positions[tr.id]
-            posInfo:SetText(sv and ("Saved position: X = " .. sv.x .. ", Y = " .. sv.y) or "Position: default (unlock to drag)")
+            slPosX:SetValue(sv and sv.x or 0)
+            slPosY:SetValue(sv and sv.y or -20)
+            posInfo:SetText(sv and ("Saved position: X = " .. sv.x .. ", Y = " .. sv.y) or "Position: default (drag or use sliders)")
             updatePreview(tr, cfg, r, g, bl)
         end
     end
