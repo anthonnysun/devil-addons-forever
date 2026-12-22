@@ -211,10 +211,14 @@ local function resolveBool(ov, key, fallback)
     return fallback and true or false
 end
 
+local cfgCache = {}
+
 function DA:GetAuraCfg(id)
+    local cached = cfgCache[id]
+    if cached then return cached end
     local db = DevilAuraDB
     local ov = db and db.auraCfg and db.auraCfg[id]
-    return {
+    cached = {
         style      = (ov and ov.style)      or (db and db.style)      or "sidebars",
         scale      = (ov and ov.scale)      or (db and db.scale)      or 1.0,
         alpha      = (ov and ov.alpha)      or (db and db.alpha)      or 0.94,
@@ -226,12 +230,15 @@ function DA:GetAuraCfg(id)
         reverse    = resolveBool(ov, "reverse",    db and db.reverse    == true),
         autoMirror = resolveBool(ov, "autoMirror", db and db.autoMirror ~= false),
     }
+    cfgCache[id] = cached
+    return cached
 end
 
 function DA:SetAuraField(id, key, val)
     DevilAuraDB.auraCfg = DevilAuraDB.auraCfg or {}
     DevilAuraDB.auraCfg[id] = DevilAuraDB.auraCfg[id] or {}
     DevilAuraDB.auraCfg[id][key] = val
+    cfgCache[id] = nil
     self:ApplyLayout()
 end
 
@@ -248,6 +255,7 @@ function DA:ApplyAuraCfgToAll(srcId)
     DevilAuraDB.reverse    = cfg.reverse
     DevilAuraDB.autoMirror = cfg.autoMirror
     DevilAuraDB.auraCfg    = {}
+    cfgCache = {}
     self:ApplyLayout()
     self:Print("Estilo aplicado em |cFF4ADE80todas as auras|r!")
 end
@@ -888,6 +896,7 @@ function DA:RemoveCustomSpell(id)
     DevilAuraDB.positions[id] = nil
     DevilAuraDB.colors[id] = nil
     DevilAuraDB.auraCfg[id] = nil
+    cfgCache[id] = nil
     if widgets[id] then
         widgets[id].holder:Hide()
     end
@@ -900,6 +909,7 @@ function DA:ResetAllPositions()
     DevilAuraDB.scale = DEFAULTS.scale
     DevilAuraDB.alpha = DEFAULTS.alpha
     DevilAuraDB.spacing = DEFAULTS.spacing
+    cfgCache = {}
     self:ApplyLayout()
 end
 
