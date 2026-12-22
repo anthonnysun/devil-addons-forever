@@ -2,7 +2,7 @@ local ADDON_NAME, DA = ...
 DA = DA or {}
 _G.DevilAura = DA
 
-DA.VERSION = "1.0.0"
+DA.VERSION = "1.1.0"
 DA.MEDIA = "Interface\\AddOns\\" .. (ADDON_NAME or "DevilAura") .. "\\Media\\Textures\\"
 DA.unlocked = false
 DA.testUntil = 0
@@ -31,6 +31,7 @@ local DEFAULTS = {
     },
     colors = {},
     positions = {},
+    auraCfg = {},        -- [id] = overrides opcionais por aura (skin, scale, alpha, etc.)
     customSpells = {},
 }
 
@@ -155,6 +156,51 @@ function DA:GetAuraColor(tr)
     end
     return tr.color[1], tr.color[2], tr.color[3]
 end
+
+function DA:GetAuraCfg(id)
+    local db = DevilAuraDB
+    local ov = db and db.auraCfg and db.auraCfg[id]
+    return {
+        style      = (ov and ov.style)      or (db and db.style)      or "arc",
+        scale      = (ov and ov.scale)      or (db and db.scale)      or 1.0,
+        alpha      = (ov and ov.alpha)      or (db and db.alpha)      or 0.94,
+        warnAt     = (ov and ov.warnAt)     or (db and db.warnAt)     or 3.0,
+        showGlow   = (ov and ov.showGlow   ~= nil) and ov.showGlow   or (db and db.showGlow   ~= false),
+        showIcon   = (ov and ov.showIcon   ~= nil) and ov.showIcon   or (db and db.showIcon   ~= false),
+        showText   = (ov and ov.showText   ~= nil) and ov.showText   or (db and db.showText   ~= false),
+        gradient   = (ov and ov.gradient   ~= nil) and ov.gradient   or (db and db.gradient   ~= false),
+        reverse    = (ov and ov.reverse    ~= nil) and ov.reverse    or (db and db.reverse    == true),
+        autoMirror = (ov and ov.autoMirror ~= nil) and ov.autoMirror or (db and db.autoMirror ~= false),
+    }
+end
+
+function DA:SetAuraField(id, key, val)
+    DevilAuraDB.auraCfg = DevilAuraDB.auraCfg or {}
+    DevilAuraDB.auraCfg[id] = DevilAuraDB.auraCfg[id] or {}
+    DevilAuraDB.auraCfg[id][key] = val
+    self:ApplyLayout()
+end
+
+function DA:ApplyAuraCfgToAll(srcId)
+    local cfg = self:GetAuraCfg(srcId)
+    DevilAuraDB.style      = cfg.style
+    DevilAuraDB.scale      = cfg.scale
+    DevilAuraDB.alpha      = cfg.alpha
+    DevilAuraDB.warnAt     = cfg.warnAt
+    DevilAuraDB.showGlow   = cfg.showGlow
+    DevilAuraDB.showIcon   = cfg.showIcon
+    DevilAuraDB.showText   = cfg.showText
+    DevilAuraDB.gradient   = cfg.gradient
+    DevilAuraDB.reverse    = cfg.reverse
+    DevilAuraDB.autoMirror = cfg.autoMirror
+    DevilAuraDB.auraCfg    = {}
+    self:ApplyLayout()
+    self:Print("Estilo aplicado em |cFF4ADE80todas as auras|r!")
+end
+
+DA.SKINS = SKINS
+DA.FontFile = fontFile
+DA.LightColor = lightColor
 
 function DA:CycleAuraColor(id)
     local cur = DevilAuraDB.colors[id]
@@ -422,13 +468,15 @@ local function refreshAuraCache()
     DA:EnsureUpdaterRunning()
 end
 
-local function applyBarColor(w, d, r, g, b, glowA)
+local function applyBarColor(w, d, r, g, b, glowA, cfg)
     local lr, lg, lb = lightColor(r, g, b, 0.6)
     local tex = w.bar:GetStatusBarTexture()
     local graded = false
-    if DevilAuraDB.gradient and CreateColor and tex and tex.SetGradient then
+    local useGrad = cfg and cfg.gradient or (DevilAuraDB.gradient ~= false)
+    local useRev = cfg and cfg.reverse or (DevilAuraDB.reverse == true)
+    if useGrad and CreateColor and tex and tex.SetGradient then
         local from, to = CreateColor(lr, lg, lb, 1), CreateColor(r, g, b, 1)
-        if DevilAuraDB.reverse then from, to = to, from end
+        if useRev then from, to = to, from end
         graded = pcall(tex.SetGradient, tex, d.vertical and "VERTICAL" or "HORIZONTAL", from, to)
     end
     if not graded and tex then
@@ -442,8 +490,6 @@ end
 
 function DA:ApplyLayout()
     local db = DevilAuraDB
-    local style = db.style or "arc"
-    local d = SKINS[style] or SKINS.arc
     local spacing = db.spacing or 128
 
     ensureWidgets()
@@ -452,10 +498,13 @@ function DA:ApplyLayout()
         local tr = DA.trackedList[i]
         local w = widgets[tr.id]
         local holder = w.holder
+        local cfg = self:GetAuraCfg(tr.id)
+        local style = cfg.style or "arc"
+        local d = SKINS[style] or SKINS.arc
         local cr, cg, cb = self:GetAuraColor(tr)
 
-        holder:SetScale(db.scale or 1.0)
-        holder:SetAlpha(db.alpha or 0.94)
+        holder:SetScale(cfg.scale or 1.0)
+        holder:SetAlpha(cfg.alpha or 0.94)
         holder:SetSize(d.w, d.h)
         holder:ClearAllPoints()
 
@@ -469,25 +518,25 @@ function DA:ApplyLayout()
         holder:SetPoint("CENTER", UIParent, "CENTER", x, y)
 
         -- Espelhamento automatico esquerda/direita (como os arcos do MageProcs!)
-        local useMirror = db.autoMirror and (x < 0) and d.mirror ~= nil
+        local useMirror = cfg.autoMirror and (x < 0) and d.mirror ~= nil
         local art = useMirror and d.mirror or d.fill
 
         w.track:SetTexture(art)
         w.track:SetAlpha(d.track)
         w.back:SetShown(d.back and true or false)
         w.glow:SetSize(d.w * d.glowMulW, d.h * d.glowMulH)
-        w.glow:SetShown(db.showGlow ~= false)
+        w.glow:SetShown(cfg.showGlow)
 
         w.bar:SetOrientation(d.vertical and "VERTICAL" or "HORIZONTAL")
         w.bar:SetStatusBarTexture(art)
         w.bar:SetStatusBarColor(1, 1, 1, 1)
-        pcall(w.bar.SetReverseFill, w.bar, db.reverse and true or false)
+        pcall(w.bar.SetReverseFill, w.bar, cfg.reverse)
 
-        applyBarColor(w, d, cr, cg, cb, d.glowA)
+        applyBarColor(w, d, cr, cg, cb, d.glowA, cfg)
         w.lastWarn = false
         w.colorDirty = false
 
-        w.icon:SetShown(db.showIcon ~= false)
+        w.icon:SetShown(cfg.showIcon)
         w.icon:ClearAllPoints()
         if style == "bar" then
             w.icon:SetSize(22, 22)
@@ -504,11 +553,11 @@ function DA:ApplyLayout()
         else
             w.timer:SetPoint("CENTER", holder, "CENTER", 0, 0)
         end
-        w.timer:SetShown(db.showText ~= false)
+        w.timer:SetShown(cfg.showText)
 
         w.dragTag:SetTextColor(cr, cg, cb, 1)
         w.dragTag:ClearAllPoints()
-        if db.showIcon ~= false and style ~= "bar" then
+        if cfg.showIcon and style ~= "bar" then
             w.dragTag:SetPoint("BOTTOM", w.icon, "TOP", 0, 3)
         else
             w.dragTag:SetPoint("BOTTOM", holder, "TOP", 0, 4)
@@ -532,10 +581,8 @@ end
 
 local function updateVisuals()
     local db = DevilAuraDB
-    local d = SKINS[db.style or "arc"] or SKINS.arc
     local now = GetTime()
     local inTest = DA.unlocked or DA.configOpen or (now < DA.testUntil)
-    local warnAt = db.warnAt or 3.0
     local pulse = 0.55 + 0.45 * math.sin(now * 9.0)
     local stillActive = false
 
@@ -546,6 +593,9 @@ local function updateVisuals()
             if not db.enabled[tr.id] then
                 w.holder:Hide()
             else
+                local cfg = DA:GetAuraCfg(tr.id)
+                local d = SKINS[cfg.style or "arc"] or SKINS.arc
+                local warnAt = cfg.warnAt or 3.0
                 local c = activeCache[tr.id]
                 local isReal = c and c.active and c.expirationTime > now
                 local dur, exp, icon
@@ -597,7 +647,7 @@ local function updateVisuals()
                     elseif w.lastWarn or w.colorDirty then
                         -- Restaura gradiente/cor normal apenas UMA vez ao sair do alerta
                         local cr, cg, cb = DA:GetAuraColor(tr)
-                        applyBarColor(w, d, cr, cg, cb, d.glowA)
+                        applyBarColor(w, d, cr, cg, cb, d.glowA, cfg)
                         w.lastWarn = false
                         w.colorDirty = false
                     end
