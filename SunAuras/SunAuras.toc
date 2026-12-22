@@ -1,0 +1,30 @@
+## Interface: 16001
+## Title: |cFFFFB347SunAuras|r
+## Notes: Alertas de auras, procs e buffs customizados com visual completo (estilo MageProcs) para TODAS as classes no WoW: Forever.
+## Author: SunAuras
+## Version: 1.0.0
+## IconTexture: Interface\AddOns\SunAuras\Media\icon
+## SavedVariables: SunAurasDB
+## X-License: All Rights Reserved
+
+Locale.lua
+Util.lua
+Procs.lua
+Sounds.lua
+Database.lua
+Detect.lua
+Engine.lua
+CooldownManager.lua
+Styles.lua
+Alerts.lua
+GameAura.xml
+GameAura.lua
+Reminder.lua
+Sheep.xml
+Sheep.lua
+IceBlock.lua
+Barrier.lua
+Mover.lua
+Profiles.lua
+Options.lua
+Init.lua

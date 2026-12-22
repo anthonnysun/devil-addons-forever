@@ -1,0 +1,12 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<!-- The frame the game's aura container shows while a proc's buff is on the player
+	     (GameAura.lua). The game shows "bar" only while the buff has at least the slot's number
+	     of stacks; what MageProcs draws (the time left, the stack count, or the whole alert) sits
+	     inside it. -->
+	<Frame name="MageProcsAuraTemplate" virtual="true">
+		<Size x="60" y="30"/>
+		<Frames>
+			<StatusBar parentKey="bar" setAllPoints="true" hidden="true" clipChildren="false"/>
+		</Frames>
+	</Frame>
+</Ui>

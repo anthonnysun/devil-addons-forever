@@ -1,0 +1,8 @@
+MageProcs
+Copyright (c) 2026 Pedro. All Rights Reserved.
+
+This software and all of its accompanying files (source code, textures and documentation) are
+the property of the copyright holder. No license or permission is granted to copy, modify,
+redistribute, republish or create derivative works from them, in whole or in part, without the
+prior written permission of the copyright holder, except where the terms of the platform the
+addon was obtained from expressly allow it.
