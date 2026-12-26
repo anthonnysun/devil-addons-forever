@@ -6,8 +6,10 @@ Coleção de addons Lua feitos sob medida para **World of Warcraft: Forever** (`
 
 | Projeto | Tipo | Descrição | Comando |
 |---|---|---|---|
-| **DevilHUD** | Addon Lua | HUD de Druida com temas *Wildshape*, slots dinâmicos (`6–30` por linha), aba `General` no Spellbook e suporte a **skills/buffs/debuffs/HoTs/itens customizados**. | `/devilhud` ou `/dhud` |
-| **DevilAura** | Addon Lua | Auras de escudo curvas e barras verticais (`Side bars`, `Arcs`, `Ice arc`, `Crystal`, `Progress bar` + 19 estilos), movimento independente por buff e suporte a qualquer classe. | `/da` |
+| **DevilHUD** | Addon Lua | HUD de Druida (`v2.6.0-devil`) com temas *Wildshape*, até `30` slots sem buracos, reordenação drag-and-drop no Edit Mode, aba `General` no Spellbook e **skills/buffs/debuffs/HoTs/itens customizados**. | `/devilhud` ou `/dhud` |
+| **DevilAura** | Addon Lua | Auras de escudo curvas e barras verticais (`v1.4.2`, 24 estilos), rastreio `Player`/`Target`/`Focus`, filtro `mineOnly` e memória segura em combate (`issecretvalue`). | `/da` |
+| **DevilBagValue** | Addon Lua | Valor da **Bag**, **Banco** e **Tudo** (`v1.2.0`) separado por personagem, com abas **`AH` / `Vendor` / `DE` / `Melhor`** via `Auctionator.API.v1`, checkboxes por item e acoplamento automático na bag. | `/dbv` |
+| **DevilLootToast** | Addon Lua | Feed de loot com cards minimalistas e fade nativo (`v1.0.1`, zero `OnUpdate`), barra de raridade, pool reutilizável e preços **Vendor / AH / DE / Melhor** via `Auctionator`. | `/dlt` |
 
 ## Instalação dos Addons
 
@@ -20,6 +22,8 @@ Copie a pasta do addon desejado para:
 Exemplo:
 - `Interface\AddOns\DevilHUD\DevilHUD.toc`
 - `Interface\AddOns\DevilAura\DevilAura.toc`
+- `Interface\AddOns\DevilBagValue\DevilBagValue.toc`
+- `Interface\AddOns\DevilLootToast\DevilLootToast.toc`
 
 Depois rode `/reload` dentro do jogo.
 
