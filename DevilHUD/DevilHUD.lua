@@ -81,7 +81,7 @@
 --   /devilhud reset         back to defaults
 
 local ADDON = ...
-local VERSION = "2.5.7"
+local VERSION = "2.6.0"
 local _, CLASS = UnitClass("player")
 if CLASS ~= "DRUID" then return end
 
@@ -661,6 +661,7 @@ function hud.energyPlace(mode, mana)
   if not hud.energyRoom then eb:Hide() end
   return hud.energyRoom and 13 or 0
 end
+local anchorBlock
 function hud.placeStack(mode)
   local hp = not barHidden("health")                         -- per form; the menu box sets every form
   local power, combo, mana = not barHidden("power"), hud.comboOn(mode), not barHidden("mana")
@@ -669,7 +670,8 @@ function hud.placeStack(mode)
   hud.hpShift = hp and HP_H + 2 + nudge or 0
   hpBar:SetShown(hp)
   bar:SetShown(power)
-  if not mana then manaBar:Hide() end
+  if not combo then comboBar:Hide() end
+  if not mana or (plain(UnitPowerType("player")) == MANA and not (hud.edit and hud.edit.on)) then manaBar:Hide() end
   local prev, y = nil, 16 + nudge
   local function put(f, h, gap)
     f:ClearAllPoints()
@@ -688,10 +690,11 @@ function hud.placeStack(mode)
   hud.manaStep = 11 + gap + hud.energyPlace(mode, mana)   -- 2026-11-20: and energy's own bar under mana in Bear Form
   local stock = 16 + 14 + (combo and 11 + 4 or 2) + 11
   hud.rowShift = y + (mana and hud.manaStep or 0) - stock
+  if anchorBlock then anchorBlock() end
 end
 
 local BLOCK_PAD = 4
-local function anchorBlock()
+anchorBlock = function()
   local bottom = manaBar:IsShown() and manaBar or comboBar
   local top = hpBar:IsShown() and hpBar or (bar:IsShown() and bar or comboBar)   -- 2.4.6: the first bar that shows
   if comboBar.blockBottom == bottom and comboBar.blockTop == top then return end
@@ -731,8 +734,8 @@ sparkCore:SetWidth(2)
 sparkCore:Hide()
 
 
-local function makeSlot(size)
-  local s = CreateFrame("Frame", nil, hud)
+local function makeSlot(size, parent)   -- parent: BUILD BAG's window (src\consumables.lua); the HUD otherwise
+  local s = CreateFrame("Frame", nil, parent or hud)
   s:SetSize(size, size)
   s.size = size
   s.glow = s:CreateTexture(nil, "BACKGROUND")
@@ -762,8 +765,8 @@ local function makeSlot(size)
   return s
 end
 
-local ICON, GAP, MAXSLOTS = 34, 6, 30   -- pool up to 30; user controls active limit via db.maxTop (default 12)
-local MAXROW = 30                          -- pool up to 30; user controls active limit via db.maxBot (default 14)
+local ICON, GAP, MAXSLOTS = 34, 6, 30   -- DevilHUD custom: expanded pool up to 30 slots per row
+local MAXROW = 30
 local function maxTop()
   local v = db and tonumber(db.maxTop)
   if not v then return 12 end
@@ -835,6 +838,7 @@ hud.labelSize = function(file, px, flags, text, box, floor)
 end
 -- The name under an icon: its short label, or the spell's first word; Clearcasting (fitOwn) keeps its whole name.
 hud.labelText = function(def)
+  if def.user then return hud.userLabel(def) end   -- F step 2: an item's or macro's, the client's own words
   local en = def.fitOwn and def.name or def.short or (def.name:gsub(" %(Feral%)", ""):gsub("^(%w+).*", "%1"))
   -- 2.4.10: the names under the icons follow the game's language as a whole, since only the game can name its spells
   -- in its language: in English (his labels) unless the HUD speaks the game's own language. Then a spell takes the
@@ -878,10 +882,12 @@ hud.fitCountdown = function(cd, size)
     cd:SetCountdownFont(name)
   end)
 end
+hud.makeSlot, hud.CLASS = makeSlot, "DRUID"
 local slots, rowSlots = {}, {}
 hud.rangeLists = { slots, rowSlots }   -- 2.5.3: the range ticker's
 for i = 1, MAXSLOTS do slots[i] = makeSlot(ICON) end
-for i = 1, MAXROW do rowSlots[i] = makeSlot(SMALL) end   -- expandable bottom row pool (default cap 14, up to 30)
+for i = 1, 30 do rowSlots[i] = makeSlot(SMALL) end   -- DevilHUD custom: expanded bottom row pool up to 30
+slots.piece, rowSlots.piece = "top", "bottom"   -- each row's edit-mode piece (2026-12-17: G and slots read it)
 
 local warnText = hud:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 warnText:SetPoint("BOTTOM", hud, "BOTTOM", 0, 2)
@@ -1056,12 +1062,14 @@ local function wildshapeArt(combo, mana)
   local key = form and (form .. (combo and "+c" or "") .. (mana and "+m" or "") .. "+h" .. hud.hpShift .. "+s" .. hud.stackBottom .. "+r" .. hud.rowShift) or nil
   if key == wsKey then return end
   wsKey = key
+  if hud.placeWarn and hud.setups then hud.placeWarn() end
   -- 2.4.6: the stack's bottom edge from hud.placeStack (health, hidden bars), mana added when it shows
   local bottom = hud.stackBottom + (mana and hud.manaStep or 0)
   local lift = form and math.max(0, (combo and 70 or 58) + hud.rowShift - (bottom + 14)) or 0
   if lift ~= hud.wsLift then
     hud.wsLift = lift
     if hud.wsRelayout then hud.wsRelayout(combo) end
+    if hud.setups and hud.setups.hold() then hud.applyLayout(true) end   -- (Centered UI: the icons stay, the bars move)
   end
   -- 2.5.0: Action bar mode's pass over every form wants only the rows' lift; the art is drawn for the form you're in
   if hud.bar and hud.bar.capturing then wsKey = false; return end
@@ -1246,10 +1254,97 @@ hud.healBuild = function()
 end
 hud.healBuild()
 
+-- Mana cost on the power bar while a cast is under way (2026-12-16 [B]). His: "how about anticipating mana usage",
+-- then "same as anticipating heals yes / i cast a spell it shows how much is about to be used from my bar". The game's
+-- own player frame does it (Forever's PlayerFrame ManaCostPredictionBar, UnitFrameManaCostPredictionBars_Update): the
+-- cost of the spell being cast, from UNIT_SPELLCAST_START and C_Spell.GetSpellPowerCost (which takes a secret spell
+-- ID), gone when that cast ends. Instants spend at once and never show. The cast is known by its castBarID, which
+-- Forever's docs mark never secret. The HUD never reads your mana or the cost: a second StatusBar, filling from its
+-- right end, its right edge on the power fill's end, takes the power's maximum and the cost as they come, so the
+-- client sizes it while they are secret too. It darkens the end of the fill to a see-through shade of the bar's own
+-- colour, the incoming heals' look (his: "same as anticipating heals"). Any power the bar shows (a warrior's Slam
+-- marks its rage). The bar's numbers, sheen and frame art, and the druid's shift marks, move to a layer above it, as
+-- the health bar's did. Built in a function: the main chunk's local budget is spent.
+hud.costBuild = function()
+  local cost = CreateFrame("StatusBar", nil, bar)
+  cost:SetFrameLevel((bar:GetFrameLevel() or 1) + 1)
+  cost:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+  cost.alpha = 0.55                                        -- the fill under it shows at 45%, the heal shade's strength
+  cost:SetStatusBarColor(0, 0, 0, cost.alpha)
+  cost:SetReverseFill(true)                                -- it fills from its right end, the power fill's end
+  cost:SetSize(bar:GetWidth(), bar:GetHeight())
+  cost:SetMinMaxValues(0, 1)
+  cost:SetValue(0)
+  cost:Hide()
+  local top = CreateFrame("Frame", nil, bar)               -- the numbers, the frame art and the sheen, over the cost
+  top:SetAllPoints(bar)
+  top:SetFrameLevel((bar:GetFrameLevel() or 1) + 2)
+  bar.text:SetParent(top); bar.gain:SetParent(top); bar.frame:SetParent(top); bar.gloss:SetParent(top)
+  bar.costTop = top                                        -- hud.shiftMarks draws the druid's marks on it
+  bar:HookScript("OnSizeChanged", function(_, w, h) cost:SetSize(w, h) end)   -- Compact's width
+  hud.costBar, hud.costTop = cost, top
+  local cast = {}                                          -- the cast under way: castBarID, power type, cost, start
+  hud.costCast = cast
+  hud.costUpdate = function()
+    local pt = plain(UnitPowerType("player"))
+    local preview = (hud.edit and hud.edit.on and hud.edit.form) or hud.bmForce
+    if not cast.on or preview or not bar:IsShown() or pt == nil or pt ~= cast.ptype
+      or GetTime() - cast.at > 30 then                     -- a stop never heard: no cast takes 30 s
+      cost:Hide()
+      return
+    end
+    local fill = bar:GetStatusBarTexture()
+    if cost.anchor ~= fill then
+      cost:ClearAllPoints(); cost:SetPoint("TOPRIGHT", fill, "TOPRIGHT"); cost.anchor = fill
+    end
+    local ok = pcall(function()
+      local mx = UnitPowerMax("player", pt)
+      if not secret(mx) and (mx or 0) <= 0 then error("no pool") end
+      cost:SetMinMaxValues(0, mx)
+      cost:SetValue(cast.cost)
+    end)
+    if ok then cost:Show() else cost:Hide() end
+  end
+  local function costOf(spellID, pt)                       -- the cost in the bar's power, as the client hands it over
+    local on, found                                        -- a flag: the cost itself may be secret, never compared
+    pcall(function()
+      for _, c in ipairs(C_Spell.GetSpellPowerCost(spellID) or {}) do
+        local need, has = plain(c.requiredAuraID), plain(c.hasRequiredAura)
+        if plain(c.type) == pt and (not need or need == 0 or has) then on, found = true, c.cost; return end
+      end
+    end)
+    return on, found
+  end
+  local ev = CreateFrame("Frame")
+  for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED",
+                       "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_SUCCEEDED" }) do
+    pcall(ev.RegisterUnitEvent, ev, e, "player")
+  end
+  ev:SetScript("OnEvent", function(_, event, _, _, spellID, x, y)
+    local id = x                                           -- the castBarID; INTERRUPTED has interruptedBy first
+    if event == "UNIT_SPELLCAST_INTERRUPTED" then id = y end
+    if event == "UNIT_SPELLCAST_START" then
+      local pt = plain(UnitPowerType("player"))
+      cast.id, cast.ptype, cast.at = id, pt, GetTime()
+      cast.on, cast.cost = false, nil
+      if pt then cast.on, cast.cost = costOf(spellID, pt) end
+    elseif cast.on then
+      local mine = id ~= nil and cast.id ~= nil and id == cast.id
+      local ends = event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED"
+      if not (mine or (ends and (id == nil or cast.id == nil))) then return end   -- another cast's news
+      cast.on, cast.id, cast.ptype, cast.cost = false, nil, nil, nil
+    else
+      return
+    end
+    hud.costUpdate()
+  end)
+end
+hud.costBuild()
+
 local allSlots = {}
 for _, s in ipairs(slots) do allSlots[#allSlots + 1] = s end
 for _, s in ipairs(rowSlots) do allSlots[#allSlots + 1] = s end
-for _, s in ipairs(allSlots) do
+function hud.dressSlot(s)   -- 2026-12-20: the consumables bag's slots too
   s.edge = s:CreateTexture(nil, "BACKGROUND", nil, 1)
   s.edge:SetPoint("TOPLEFT", -1, 1)
   s.edge:SetPoint("BOTTOMRIGHT", 1, -1)
@@ -1270,6 +1365,7 @@ for _, s in ipairs(allSlots) do
   s.hotkey:SetJustifyH("RIGHT")
   s.hotkey:Hide()
 end
+for _, s in ipairs(allSlots) do hud.dressSlot(s) end
 
 -- Every font string the HUD owns, with its original font, so outlining can be undone.
 local fontStrings = { modeText, warnText, bar.text, bar.gain, manaBar.text, manaBar.gain, hpBar.text, hud.energyBar.text }
@@ -1282,6 +1378,29 @@ local origFont = {}
 -- box (/x formname); Wildshape never shows it (his rule).
 function hud.applyLabel() modeText:SetShown(not theme.noLabel and (not db or db.formName ~= false)) end
 
+-- a slot in the theme's finish: its glow, edge and frame (the consumables bag's slots too, 2026-12-20)
+function hud.themeSlot(s)
+  s.glow:ClearAllPoints()
+  if theme.glowTex then
+    s.glow:SetTexture(theme.glowTex)
+    s.glow:SetBlendMode("ADD")
+    s.glow:SetPoint("TOPLEFT", -theme.glowPad, theme.glowPad)
+    s.glow:SetPoint("BOTTOMRIGHT", theme.glowPad, -theme.glowPad)
+  else
+    s.glow:SetColorTexture(1, 1, 1, 1)
+    s.glow:SetBlendMode("BLEND")
+    s.glow:SetPoint("TOPLEFT", -2, 2)
+    s.glow:SetPoint("BOTTOMRIGHT", 2, -2)
+  end
+  s.edge:SetShown(theme.iconEdge and true or false)
+  if theme.iconFrame then s.frame:SetTexture(theme.iconFrame); s.frame:Show() else s.frame:Hide() end
+  local io = theme.iconOut or 3
+  s.frame:ClearAllPoints(); s.frame:SetPoint("TOPLEFT", -io, io); s.frame:SetPoint("BOTTOMRIGHT", io, -io)
+  -- His catch, 2026-10-08: "the words under each icon are eaten a little by the silver trim ... the words are
+  -- uniformly framed to the icon and not the optional trim". The steel frame overhangs the icon by 3 px and
+  -- draws above the label, so with a frame the label hangs from the frame's bottom edge, not the icon's.
+  s.label:ClearAllPoints(); s.label:SetPoint("TOP", s, "BOTTOM", 0, theme.iconFrame and -((theme.iconOut or 3) + 1) or -1)
+end
 local function applyTheme(name)
   theme = THEMES[name] or THEMES.plain
   hud.hpNudge = theme.wildshape and 1 or 0                  -- 2.4.6: room under the vine for the health bar (his: "literally 1px lower not 4. it was a hair adjustment")
@@ -1325,28 +1444,9 @@ local function applyTheme(name)
     cg:SetColorTexture(1, 1, 1, 1); cg:SetBlendMode("BLEND")
     cg:SetPoint("TOPLEFT", -2, 2); cg:SetPoint("BOTTOMRIGHT", 2, -2)
   end
-  for _, s in ipairs(allSlots) do
-    s.glow:ClearAllPoints()
-    if theme.glowTex then
-      s.glow:SetTexture(theme.glowTex)
-      s.glow:SetBlendMode("ADD")
-      s.glow:SetPoint("TOPLEFT", -theme.glowPad, theme.glowPad)
-      s.glow:SetPoint("BOTTOMRIGHT", theme.glowPad, -theme.glowPad)
-    else
-      s.glow:SetColorTexture(1, 1, 1, 1)
-      s.glow:SetBlendMode("BLEND")
-      s.glow:SetPoint("TOPLEFT", -2, 2)
-      s.glow:SetPoint("BOTTOMRIGHT", 2, -2)
-    end
-    s.edge:SetShown(theme.iconEdge and true or false)
-    if theme.iconFrame then s.frame:SetTexture(theme.iconFrame); s.frame:Show() else s.frame:Hide() end
-    local io = theme.iconOut or 3
-    s.frame:ClearAllPoints(); s.frame:SetPoint("TOPLEFT", -io, io); s.frame:SetPoint("BOTTOMRIGHT", io, -io)
-    -- His catch, 2026-10-08: "the words under each icon are eaten a little by the silver trim ... the words are
-    -- uniformly framed to the icon and not the optional trim". The steel frame overhangs the icon by 3 px and
-    -- draws above the label, so with a frame the label hangs from the frame's bottom edge, not the icon's.
-    s.label:ClearAllPoints(); s.label:SetPoint("TOP", s, "BOTTOM", 0, theme.iconFrame and -((theme.iconOut or 3) + 1) or -1)
-  end
+  for _, s in ipairs(allSlots) do hud.themeSlot(s) end
+  if hud.cons then hud.cons.dress() end   -- the consumables bag's icons follow the theme
+  if hud.tui then hud.tui.dress() end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua, its bars' icons too
   if hud.forgeFit then hud.forgeFit() end
   if hud.mirTheme then hud.mirTheme() end   -- 2.2.0: the mirrors' green rims follow the theme
   for _, fs in ipairs(fontStrings) do
@@ -1528,25 +1628,34 @@ local function layoutRow(list, n, size, y, minGap)
   local covered = hud.namesCovered(list == slots and "top" or "bottom")   -- 2026-11-30: vertical spacing
   local noteHid = hud.noteCovered(list == slots and "top" or "bottom")   -- 2026-12-05: a friend's name
   for i = 1, n do if not (float and float(list[i].def)) then socketed = socketed + 1 end end
-  local width = socketed * size + (socketed - 1) * GAP
-  list.compactW = socketed > 0 and width or nil   -- 2026-12-02: Compact's bars take the widest row's width
+  -- BUILD SLOTS (2026-12-17 [B]), his: "yes just essentially new action bars with invisible sockets that are visible in
+  -- edit mode". A row is its number of slots wide (list.count, hud.arrange), each icon at its own slot (s.pos), so an
+  -- icon that is hidden, taken off or not learned yet leaves a gap and nothing shifts. Without a count (an older caller)
+  -- the icons close up, as before.
+  local count = list.count or socketed
+  local width = count * size + (count - 1) * GAP
+  list.compactW = count > 0 and width or nil   -- 2026-12-02: Compact's bars take the widest row's width
   local left = -width / 2
   local bx, by = 0, 0
   if hud.layoutOff then bx, by = hud.layoutOff("bars") end
   list.rowY, list.rowSize = y, size   -- 2.4.1: an empty row still has a box there in edit mode
-  local j = 0
+  local ox0, oy0 = hud.layoutRel(list.piece)
+  list.rowX0, list.rowY0, list.rowW = left + ox0, y + oy0, count > 0 and width or nil   -- the row's box (E.fit)
+  local j, used, drag = 0, {}, hud.edit and hud.edit.dragIcon
   for i = 1, n do
     local ox, oy = hud.layoutRel(list == slots and "top" or "bottom")
     local f = float and float(list[i].def)
     if not f then j = j + 1 end
-    if list[i] ~= (hud.edit and hud.edit.dragIcon) then   -- 2.4.1: an icon pulled out stays on the cursor
+    local p = (not f) and (list.count and list[i].pos or j)
+    if p and list[i] ~= drag then used[p] = true end
+    if list[i] ~= drag then   -- 2.4.1: an icon pulled out stays on the cursor
       local s = list[i]
-      -- 2.5.0: where it goes, kept on the icon for Action bar mode, which puts each form's buttons there
+      -- F (DevilHUD 2.5.0): where it goes, kept on the icon for Action bar mode, which puts its slot's button there
       if f then s.bmA, s.bmX, s.bmY = "CENTER", f[1] - bx, f[2] - by
-      else s.bmA, s.bmX, s.bmY = "TOPLEFT", left + (j - 1) * (size + GAP) + ox, y + oy end
+      else s.bmA, s.bmX, s.bmY = "TOPLEFT", left + (p - 1) * (size + GAP) + ox, y + oy end
       s:ClearAllPoints()
-      -- in Action bar mode the icon sits on its button, so the two move together when a form changes in combat
-      local b = hud.bar and hud.bar.anchor(list == slots, i)
+      -- in Action bar mode the icon sits on its slot's button, so the two move together when a form changes in combat
+      local b = hud.bar and hud.bar.anchor(list.piece, i)
       if b then s:SetPoint("CENTER", b, "CENTER")
       else s:SetPoint(s.bmA, hud, "TOP", s.bmX, s.bmY) end
     end
@@ -1560,9 +1669,87 @@ local function layoutRow(list, n, size, y, minGap)
     s.label:SetShown(db.nametags ~= false and not covered)   -- the Nametags option, on every layout pass
     if s.note then s.note:SetShown(not noteHid) end
   end
+  -- BUILD SLOTS: the empty slots, dark sockets in Edit mode (where a dragged icon can go), never drawn in play
+  local holes, k = list.holes or {}, 0
+  list.holes = holes
+  if hud.edit and hud.edit.on and list.count then
+    for p = 1, count do
+      if not used[p] then
+        k = k + 1
+        local h = holes[k] or hud.socketFrame()
+        holes[k] = h
+        h.pos, h.row = p, list.piece
+        h:SetSize(size, size)
+        h:ClearAllPoints()
+        h:SetPoint("TOPLEFT", hud, "TOP", left + (p - 1) * (size + GAP) + ox0, y + oy0)
+        h:Show()
+      end
+    end
+  end
+  for i = k + 1, #holes do holes[i]:Hide() end
   hud.fitBars()
 end
 
+-- an empty slot's look in Edit mode: Blizzard's empty action button, a dark square in a grey edge (E.holeAt's)
+function hud.socketFrame()
+  local f = CreateFrame("Frame", nil, hud)
+  f:SetFrameLevel(hud:GetFrameLevel() + 30)
+  f.bg = f:CreateTexture(nil, "ARTWORK"); f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.07, 0.85)
+  f.edge = f:CreateTexture(nil, "BORDER")
+  f.edge:SetPoint("TOPLEFT", -1, 1); f.edge:SetPoint("BOTTOMRIGHT", 1, -1); f.edge:SetColorTexture(0.45, 0.45, 0.5, 0.9)
+  return f
+end
+
+-- The screen the saved places were made on: db.screen = { width, height } in UIParent's units (2026-12-23 [A], his: "small visual bug upon
+-- changing resolution and going from fullscreen to windowed"). Places are saved from the middle of the screen, so on a lower one Action
+-- Bar 1 stood past the bottom edge, was pushed back in and lay on Action Bar 2. On a screen of another size a place in the outer part of
+-- the old one (a quarter at the sides, a third at the top and bottom) keeps its distance from that edge; the rest keeps to the middle.
+-- What is saved stays as it is, so the old screen gets the old places back to the pixel; only a move made on the new screen turns them
+-- all into the new screen's (hud.settle, before anything is saved).
+do
+  local function size() return math.floor(UIParent:GetWidth() * 10 + 0.5) / 10, math.floor(UIParent:GetHeight() * 10 + 0.5) / 10 end
+  hud.screenSize = size
+  local function shift(v, was, is, part)
+    if v < -was * part then return v + (was - is) / 2 elseif v > was * part then return v - (was - is) / 2 end
+    return v
+  end
+  -- a saved place (its centre; k: how many screen units one of its own is) -> where it goes now, and how far that is to the right as seen
+  -- from the screen's left edge. top: it hangs from its top edge, so it goes by the top of the screen wherever its middle is.
+  function hud.onScreen(x, y, k, top)
+    local s = db.screen
+    if not (s and x and y) then return x, y, 0 end
+    local w, h = size()
+    if w == s[1] and h == s[2] then return x, y, 0 end
+    k = k or 1
+    local nx = shift(x, s[1] / k, w / k, 1 / 4)
+    local ny = top and y - (s[2] - h) / k / 2 or shift(y, s[2] / k, h / k, 1 / 6)
+    return nx, ny, nx - x + (w - s[1]) / k / 2
+  end
+  -- every saved place: each file's walk calls each(its table, the key of x, the key of y, k, top)
+  hud.walks = { function(each)
+    local k = db.scale or 1
+    each(db, "x", "y", k)
+    for _, S in pairs(db.sockets or {}) do
+      if S.spot then each(S.spot, 1, 2, k) end
+      for _, v in pairs(S.float or {}) do each(v, 1, 2, k) end
+      for _, v in pairs(S.pfloat or {}) do each(v, 1, 2, k) end
+    end
+  end }
+  local function all(each) for _, walk in ipairs(hud.walks) do walk(each) end end
+  function hud.settle()
+    local w, h = size()
+    local s = db.screen
+    if s and s[1] == w and s[2] == h then return end
+    if s then
+      all(function(t, a, b, k, top)
+        local x, y, right = hud.onScreen(t[a], t[b], k, top)
+        t[a], t[b] = x, y
+        if top and t.left then t.left = t.left + right end
+      end)
+    end
+    db.screen = { w, h }   -- (saved before the screen was: taken for this one)
+  end
+end
 local function applyPosition()
   hud:ClearAllPoints()
   local bx, by = 0, 0
@@ -1570,6 +1757,7 @@ local function applyPosition()
   local x, y = db.x, db.y
   if hud.spot then x, y = hud.spot() end   -- 2.4.1: this form's own container spot, when it has one
   hud.bmX, hud.bmY = x + bx, y + by        -- 2.5.0: Action bar mode's buttons are placed from it
+  hud.bmRest = hud.bmY - (hud.held and hud.held() or 0)   -- without Centered UI's lift for this form: what tells whether the HUD was moved
   hud:SetPoint("CENTER", UIParent, "CENTER", hud.bmX, hud.bmY)
   hud:SetScale(db.scale)
   if hud.bar then hud.bar.moved() end
@@ -1899,7 +2087,7 @@ local function showAura(s, aura, unit)
   end
 end
 
-local function showCooldown(s, name)
+local function showCooldown(s, name)   -- F: a spell ID too (what a macro casts), which LOC.loc passes through
   local info
   local ok = pcall(function() info = C_Spell.GetSpellCooldown(LOC.loc(name)) end)
   if not ok or not info then
@@ -2173,11 +2361,17 @@ end
 -- 2.1.15: consumables. A slot lists item IDs best first; the count is all of them in your bags,
 -- the icon the best one carried (or iconItem, fixed), the sweep the item's own cooldown (potions
 -- share one). Every call is guarded and secret values are only handed to the widget.
+hud.charged = {}   -- 2026-12-19 [C]: items seen to have charges (their count is shown even at one)
 hud.itemInfo = function(def)
   local total, best = 0, nil
   for _, id in ipairs(def.ids) do
     local ok, n = pcall(function() return C_Item.GetItemCount(id) end)
     n = ok and plain(n) or 0
+    if n > 0 then   -- 2026-12-19 [C]: an item with charges counts them (all of its kind together); with none left it is none
+      local ok2, u = pcall(function() return C_Item.GetItemCount(id, false, true) end)
+      u = ok2 and plain(u)
+      if type(u) == "number" and u ~= n then hud.charged[id] = true; n = u end
+    end
     if n > 0 then total = total + n; best = best or id end
   end
   return total, best
@@ -2189,24 +2383,357 @@ hud.itemCooling = function(id)
   return (start and dur and dur > 1.5 and start + dur > GetTime()) and true or false, start, dur
 end
 hud.itemShown = function(def)
+  if def.keep then return true end   -- 2026-12-20: an item you dropped in a slot stays, dimmed, at none (Class HUD's; it vanished here)
   local total, best = hud.itemInfo(def)
   return total > 0 or hud.itemCooling(best or def.ids[1])
 end
+-- 2026-12-19 [C], his reminder rule (04:53), every item slot, wherever it sits: its buff on you = lit,
+-- the buff's time left, no count; ready = lit, its count (charges, where it has them); on cooldown = gray and the sweep;
+-- none, or no charges = gray, no count. Which buff: an oil's or stone's own enchant on either weapon (hud.ITEM_ENCHANT;
+-- never any enchant: on Forever a Spellstone, Firestone or a shaman's imbue sits beside an oil); a meal's own Well Fed
+-- (hud.ITEM_BUFF); else the item's own spell (C_Item.GetItemSpell). By spell ID, not name: a tea's Well Fed is not a
+-- food's. In combat the game hides your buffs, so one seen before the fight runs on from memory, and a use in the fight
+-- starts it at the game data's own length (hud.ITEM_LEN, src\cons_sets.lua), as Mark of the Wild does (buffMemory).
+hud.itemMem, hud.itemUses, hud.itemLen = {}, {}, {}   -- spell ID or "e<enchant>" -> { exp, dur }; item -> its spell; spell -> a length seen
+function hud.itemUse(id)
+  local sp = hud.itemUses[id]
+  if not sp then   -- nothing until the client has the item's data; asked again then
+    pcall(function() local _, x = C_Item.GetItemSpell(id); sp = plain(x) end)
+    if type(sp) ~= "number" then return nil end
+    hud.itemUses[id] = sp
+  end
+  return sp
+end
+local function itemMemory(k)
+  local m = hud.itemMem[k]
+  if m and GetTime() >= m.exp then hud.itemMem[k] = nil; m = nil end
+  return m
+end
+function hud.buffOn(sp)
+  local a
+  pcall(function() a = C_UnitAuras.GetPlayerAuraBySpellID(sp) end)
+  if not secret(a) and type(a) == "table" then
+    local d, e = plain(a.duration), plain(a.expirationTime)
+    if not (d and e) then return { aura = a } end   -- its times are the game's own: handed to the widget as they are
+    if d > 0 and e > 0 then hud.itemLen[sp] = d else e, d = math.huge, 0 end
+    hud.itemMem[sp] = { exp = e, dur = d }
+    return hud.itemMem[sp]
+  end
+  if not aurasHidden() then hud.itemMem[sp] = nil; return nil end
+  return itemMemory(sp)
+end
+-- an enchant on your weapons, the one that ends first (Forever lists each weapon's enchants with their IDs)
+function hud.enchantOn(en)
+  local left, unread = nil, false
+  local ok = pcall(function()
+    for _, slot in pairs(Enum.WeaponSlot) do
+      local list = C_Item.GetWeaponEnchantInfo(slot)
+      if secret(list) then unread = true
+      else
+        for _, e in ipairs(list or {}) do
+          if secret(e.enchantID) or secret(e.hasEnchant) or secret(e.timeLeft) then unread = true
+          elseif e.hasEnchant and e.enchantID == en then
+            local t = (tonumber(e.timeLeft) or 0) / 1000
+            if not left or t < left then left = t end
+          end
+        end
+      end
+    end
+  end)
+  local k = "e" .. en
+  if left then
+    local m, exp = hud.itemMem[k], GetTime() + left
+    if m and math.abs(exp - m.exp) <= 5 then m.exp = exp
+    else m = { exp = exp, dur = left }; hud.itemMem[k] = m end   -- put on fresh, or first seen
+    return m
+  end
+  if ok and not unread then hud.itemMem[k] = nil; return nil end
+  return itemMemory(k)
+end
+-- the buff up from a slot's items, and which item gives it; nil: none of them
+function hud.itemBuff(def)
+  if def.ammo then return nil end
+  for _, id in ipairs(def.ids) do
+    local en, m = hud.ITEM_ENCHANT[id], nil
+    if en then m = hud.enchantOn(en)
+    else
+      local sp = hud.ITEM_BUFF[id] or hud.itemUse(id)
+      if sp then m = hud.buffOn(sp) end
+    end
+    if m then return m, id end
+  end
+end
+-- an item used in combat: its buff starts now, unless it went on a friend
+function hud.onItemCast(castGUID, spellID)
+  local sp = plain(spellID)
+  if not sp or not aurasHidden() then return end
+  local len = hud.ITEM_LEN[sp] or hud.itemLen[sp]
+  if not len then return end
+  if hud.ITEM_OTHER[sp] or not hud.ITEM_LEN[sp] then
+    local g = plain(castGUID)
+    local sent = g and sentTargets[g]
+    if sent ~= nil and not isMyName(sent) then return end
+  end
+  hud.itemMem[sp] = { exp = GetTime() + len, dur = len }
+end
+-- what an item puts on you, and the bag's suggested sets: src\cons_sets.lua, put here by dev\build.py, each class's sets
+-- in its own build
+do
+  local function consSets()
+-- DevilHUD: the consumables bag's suggested sets. GENERATED by dev\consumables\gen_cons_sets.py from
+-- sets_resolved.json (Forever's ItemSparse 1.60.1.71542): do not edit by hand; change sets_data.py and rerun.
+-- His, 2026-12-19: Best in Slot = every best buff for its slots; Basic = Best in Slot minus every bind-on-pickup
+-- item ("bind on pickup versus no bind condition"); a spec's bag first fills with Basic. A slot lists its
+-- items best first (one buff, or can't stack); the slot counts them all and shows the one you carry.
+local hud = _G["DevilHUDFrame"]
+if not hud then return end
+local S = {}
+hud.CONS_SETS = S   -- [class token][spec key] = { bis = { slot, ... }, basic = { slot, ... } }
+-- What an item puts on you, for the item slots' reminder (hud.itemBuff), from the same build's spell tables.
+hud.ITEM_ENCHANT = {   -- item -> the enchant it puts on a weapon (oils, stones, poisons, imbues)
+  [1254] = 1803, [2862] = 40, [2863] = 13, [2871] = 14, [2892] = 7, [2893] = 8, [2896] = 10, [2927] = 11, [3239] = 19,
+  [3240] = 20, [3241] = 21, [3775] = 22, [3776] = 603, [3824] = 25, [3829] = 26, [5237] = 35, [5522] = 8059,
+  [5654] = 42, [6529] = 263, [6530] = 264, [6532] = 265, [6533] = 266, [6811] = 264, [6947] = 323, [6949] = 324,
+  [6950] = 325, [6951] = 23, [7307] = 265, [7964] = 483, [7965] = 484, [8926] = 623, [8927] = 624, [8928] = 625,
+  [8984] = 626, [8985] = 627, [9186] = 643, [10918] = 703, [10920] = 704, [10921] = 705, [10922] = 706,
+  [12404] = 1643, [12643] = 1703, [13602] = 8060, [13603] = 8061, [13699] = 1823, [13700] = 1824, [13701] = 1825,
+  [18262] = 2506, [20744] = 2623, [20745] = 2624, [20746] = 2626, [20747] = 2625, [20748] = 2629, [20749] = 2628,
+  [20750] = 2627, [20844] = 2630, [23122] = 2684, [23123] = 2685, [202316] = 22, [211845] = 7098, [217345] = 7254,
+  [217346] = 7255, [217347] = 7256, [226374] = 7542, [228980] = 7602, [232611] = 7644, [234444] = 7651,
+  [259846] = 263, [268880] = 263, [274947] = 8700, [275067] = 8698, [277485] = 8709, [277486] = 8708, [277487] = 8706,
+  [277488] = 8710, [277489] = 8707, [277494] = 8711, [277495] = 8712, [277496] = 8714, [277497] = 8713,
+  [277498] = 8715, [277500] = 8716, [277501] = 8717, [277502] = 8718, [277503] = 8700, [287978] = 40, [287979] = 2626,
+  [287980] = 2506, [291005] = 8773,
+}
+hud.ITEM_BUFF = {   -- item -> the buff its meal leaves (each Well Fed is a spell of its own)
+  [724] = 1248422, [733] = 1248688, [787] = 1249519, [1017] = 1248420, [1082] = 1248421, [2680] = 1248420,
+  [2681] = 1248422, [2682] = 1248421, [2683] = 1248421, [2684] = 1248420, [2685] = 1248422, [2687] = 1248422,
+  [2888] = 1248422, [3220] = 1248422, [3662] = 1248420, [3663] = 1248406, [3664] = 1248420, [3665] = 1248406,
+  [3666] = 1248406, [3726] = 1248422, [3727] = 1248420, [3728] = 1248420, [3729] = 1248406, [4457] = 1248421,
+  [4592] = 1249519, [4593] = 1249521, [4594] = 1249521, [5095] = 1249520, [5472] = 1248406, [5474] = 1248406,
+  [5476] = 1249521, [5477] = 1248421, [5479] = 1248406, [5480] = 1248422, [5525] = 1248406, [5526] = 1248406,
+  [5527] = 1248406, [6038] = 1248406, [6290] = 1249519, [6316] = 1249521, [6887] = 1249520, [6888] = 1248406,
+  [6890] = 1248422, [7806] = 19705, [7807] = 19705, [7808] = 19705, [8364] = 1249519, [8957] = 1249521,
+  [10841] = 1249907, [11584] = 19705, [12209] = 1248420, [12210] = 1248421, [12212] = 1248420, [12213] = 1248406,
+  [12214] = 1248406, [12215] = 1248406, [12216] = 1248421, [12218] = 1248406, [12224] = 1248421, [13851] = 1248420,
+  [13927] = 1249519, [13928] = 1249523, [13929] = 1249523, [13930] = 1249521, [13931] = 1249520, [13932] = 1249519,
+  [13933] = 1249520, [13934] = 1249519, [13935] = 1249520, [16766] = 1248406, [16971] = 19710, [17197] = 19705,
+  [17198] = 19705, [17222] = 1248406, [18045] = 1248420, [18254] = 1248421, [20074] = 1248420, [20452] = 1248422,
+  [21023] = 25661, [21072] = 1249520, [21217] = 1249520, [206177] = 19705, [232436] = 470361, [232438] = 470367,
+  [238637] = 1225778, [238638] = 1225779, [238639] = 1225780, [249865] = 1249927, [249866] = 1249927,
+  [249867] = 1249927, [249868] = 1249927, [249869] = 1249927, [249870] = 1249927, [249871] = 1249926,
+  [249872] = 1249926, [249873] = 1249926, [249874] = 1249926, [249875] = 1249926, [249876] = 1249926,
+  [250065] = 1248422, [250066] = 1248421, [250067] = 1248421, [250068] = 1248406, [250069] = 1248420,
+  [250070] = 1248422, [250071] = 1248422, [250072] = 1248420, [250073] = 1248421, [250074] = 1248422,
+  [250075] = 1248421, [250076] = 1248421, [250077] = 1248421, [250078] = 1248406, [250079] = 1248421,
+  [250080] = 1248406, [250081] = 1248406, [263509] = 1248406, [263512] = 1248421, [267341] = 1294007,
+  [268912] = 1248406, [268913] = 1248406, [274971] = 1249520, [274976] = 1248422, [286152] = 1319310,
+  [287973] = 1248420, [287974] = 1249523,
+}
+hud.ITEM_LEN = {   -- an item's own buff on you -> its seconds
+  [47] = 10, [65] = 30, [673] = 3600, [706] = 1800, [746] = 6, [806] = 60, [834] = 3600, [905] = 600, [1138] = 60,
+  [1159] = 6, [1459] = 3600, [2367] = 3600, [2374] = 3600, [2378] = 3600, [2379] = 15, [2380] = 180, [2381] = 600,
+  [3160] = 3600, [3164] = 3600, [3166] = 3600, [3169] = 6, [3219] = 3600, [3220] = 3600, [3222] = 3600, [3223] = 3600,
+  [3267] = 7, [3268] = 7, [3593] = 3600, [3680] = 15, [4057] = 60, [4077] = 60, [4079] = 10, [4318] = 1800,
+  [4941] = 90, [5020] = 300, [5021] = 300, [5024] = 10, [5257] = 300, [5579] = 0.1, [5665] = 600, [5909] = 600,
+  [6114] = 300, [6405] = 180, [6512] = 600, [6615] = 30, [6724] = 10, [6727] = 30, [6902] = 120, [7178] = 1800,
+  [7233] = 120, [7239] = 120, [7242] = 120, [7245] = 120, [7254] = 120, [7291] = 30, [7396] = 30, [7840] = 20,
+  [7844] = 3600, [7926] = 8, [7927] = 8, [8070] = 12, [8091] = 1800, [8094] = 1800, [8095] = 1800, [8096] = 1800,
+  [8097] = 1800, [8098] = 1800, [8099] = 1800, [8100] = 1800, [8101] = 1800, [8112] = 1800, [8113] = 1800,
+  [8114] = 1800, [8115] = 1800, [8116] = 1800, [8117] = 1800, [8118] = 1800, [8119] = 1800, [8120] = 1800,
+  [8202] = 1200, [8212] = 120, [8213] = 3600, [8892] = 20, [8898] = 1200, [8899] = 1200, [8900] = 1200, [9095] = 600,
+  [9175] = 15, [9774] = 5, [10618] = 120, [10667] = 3600, [10668] = 3600, [10669] = 3600, [10692] = 3600,
+  [10693] = 3600, [10838] = 8, [10839] = 8, [11319] = 1800, [11328] = 3600, [11334] = 3600, [11348] = 3600,
+  [11349] = 3600, [11350] = 15, [11359] = 30, [11364] = 180, [11371] = 3600, [11389] = 3600, [11390] = 3600,
+  [11392] = 18, [11396] = 3600, [11403] = 120, [11405] = 3600, [11406] = 300, [11407] = 3600, [11474] = 3600,
+  [12174] = 1800, [12175] = 1800, [12176] = 1800, [12177] = 1800, [12178] = 1800, [12179] = 1800, [12257] = 5,
+  [12438] = 10, [12561] = 60, [12608] = 600, [12686] = 15, [12733] = 30, [13141] = 20, [13183] = 10, [13234] = 600,
+  [13278] = 4, [14530] = 10, [15229] = 15, [15231] = 1800, [15233] = 1800, [15279] = 600, [15822] = 12, [15852] = 600,
+  [16053] = 60, [16321] = 10, [16322] = 20, [16323] = 1800, [16325] = 600, [16326] = 600, [16327] = 1800,
+  [16329] = 600, [17038] = 1800, [17275] = 300, [17368] = 3, [17528] = 20, [17535] = 3600, [17537] = 3600,
+  [17538] = 3600, [17539] = 3600, [17540] = 120, [17543] = 120, [17544] = 120, [17545] = 120, [17546] = 120,
+  [17548] = 120, [17549] = 120, [17624] = 60, [17626] = 7200, [17627] = 7200, [17628] = 7200, [17629] = 7200,
+  [18364] = 15, [18608] = 8, [18610] = 8, [18956] = 30, [18957] = 30, [19634] = 15, [19690] = 900, [19937] = 900,
+  [20631] = 10, [20707] = 1800, [20762] = 1800, [20763] = 1800, [20764] = 1800, [20765] = 1800, [20875] = 900,
+  [21171] = 120, [21425] = 120, [21794] = 16, [21866] = 16, [21920] = 3600, [21955] = 10, [21956] = 10, [22736] = 600,
+  [22789] = 900, [22790] = 900, [22807] = 3600, [23097] = 5, [23126] = 300, [23131] = 5, [23132] = 5, [23179] = 1200,
+  [23271] = 15, [23273] = 0.1, [23274] = 0.1, [23276] = 0.1, [23277] = 0.1, [23506] = 20, [23567] = 8, [23568] = 8,
+  [23569] = 8, [23696] = 8, [23721] = 10, [23723] = 20, [23724] = 20, [23726] = 20, [23733] = 20, [23734] = 20,
+  [23780] = 20, [23991] = 15, [24005] = 25, [24355] = 30, [24360] = 12, [24361] = 3600, [24363] = 3600, [24364] = 5,
+  [24382] = 7200, [24383] = 7200, [24412] = 8, [24413] = 8, [24414] = 8, [24417] = 7200, [24498] = 15, [24499] = 20,
+  [24542] = 15, [24543] = 20, [24544] = 20, [24546] = 15, [24574] = 20, [24658] = 20, [24661] = 20, [24707] = 25,
+  [24828] = 3, [24869] = 24, [24884] = 10, [24998] = 15, [25037] = 900, [25688] = 1800, [25722] = 900, [25746] = 15,
+  [25747] = 15, [25750] = 15, [25804] = 900, [25891] = 20, [25990] = 20, [26166] = 30, [26168] = 30, [26263] = 25,
+  [26400] = 20, [26463] = 60, [26467] = 30, [26480] = 30, [27571] = 120, [27616] = 600, [27652] = 3600,
+  [27653] = 3600, [27720] = 3600, [27721] = 3600, [27722] = 3600, [27723] = 3600, [28200] = 20, [28773] = 20,
+  [28777] = 20, [28778] = 20, [28779] = 20, [28780] = 30, [28862] = 20, [28866] = 15, [29006] = 1800, [29055] = 25,
+  [29332] = 3600, [29333] = 3600, [29334] = 3600, [29335] = 3600, [29388] = 12, [29506] = 20, [29602] = 20,
+  [30020] = 10, [30088] = 3600, [30089] = 3600, [30090] = 3600, [30167] = 600, [30297] = 1800, [30331] = 7200,
+  [30336] = 7200, [30338] = 7200, [370303] = 1800, [370336] = 3600, [370831] = 3600, [370832] = 3600, [411622] = 600,
+  [412179] = 900, [416861] = 600, [418236] = 600, [421262] = 10, [421311] = 600, [424472] = 300, [426019] = 900,
+  [426606] = 7200, [430352] = 7200, [430948] = 1800, [430949] = 1800, [430950] = 1800, [430951] = 1800,
+  [430952] = 1800, [433813] = 20, [434488] = 30, [434851] = 4, [435218] = 30, [435563] = 3600, [436432] = 12,
+  [438273] = 0.1, [439155] = 1800, [439959] = 1800, [440505] = 30, [445181] = 1200, [446398] = 2, [446580] = 1200,
+  [446581] = 1200, [446582] = 1200, [459613] = 240, [460332] = 2700, [461324] = 600, [463864] = 3600, [469647] = 3600,
+  [470345] = 8, [1227022] = 300, [1231091] = 5, [1245244] = 3600, [1245249] = 3600, [1249110] = 15, [1249113] = 15,
+  [1250889] = 90, [1250918] = 3600, [1250920] = 3600, [1250922] = 3600, [1250924] = 3600, [1250925] = 3600,
+  [1250926] = 3600, [1250928] = 3600, [1250931] = 3600, [1250932] = 3600, [1250940] = 3600, [1250941] = 3600,
+  [1250942] = 3600, [1250944] = 3600, [1250948] = 3600, [1250971] = 3600, [1250972] = 3600, [1250974] = 3600,
+  [1250976] = 3600, [1250978] = 3600, [1250979] = 3600, [1250981] = 3600, [1250984] = 3600, [1250985] = 3600,
+  [1250986] = 3600, [1250988] = 3600, [1250989] = 3600, [1251919] = 30, [1251922] = 30, [1251923] = 30,
+  [1251924] = 30, [1251931] = 30, [1251932] = 30, [1251933] = 30, [1251935] = 30, [1251936] = 30, [1251937] = 30,
+  [1251938] = 30, [1251940] = 30, [1251942] = 30, [1251944] = 30, [1251945] = 30, [1251946] = 30, [1251947] = 30,
+  [1251948] = 30, [1251986] = 20, [1252558] = 300, [1252559] = 300, [1252576] = 3600, [1265304] = 60, [1271266] = 60,
+  [1282149] = 120, [1286814] = 1200, [1287571] = 15, [1289654] = 1296000, [1289714] = 60, [1290863] = 8,
+  [1290865] = 8, [1290867] = 8, [1291097] = 15, [1291101] = 20, [1291103] = 15, [1291105] = 15, [1293740] = 7200,
+  [1293741] = 7200, [1293742] = 7200, [1293743] = 7200, [1293820] = 20, [1296202] = 3600, [1297109] = 10,
+  [1297448] = 10, [1297762] = 15, [1299351] = 300, [1299440] = 6, [1301167] = 5, [1302112] = 300, [1302285] = 3600,
+  [1302303] = 3600, [1302833] = 10, [1302874] = 8, [1310077] = 3600, [1310655] = 600, [1312719] = 20, [1319421] = 30,
+  [1326475] = 8, [1327736] = 3600, [1327737] = 3600, [1327738] = 3600, [1327751] = 3600, [1327753] = 3600,
+  [1327754] = 3600, [1328032] = 3600, [1328118] = 600, [1328119] = 30, [1328127] = 3600,
+}
+hud.ITEM_OTHER = {   -- those a friend can be given
+  [746] = true, [1159] = true, [1459] = true, [3267] = true, [3268] = true, [7926] = true, [7927] = true,
+  [8070] = true, [8091] = true, [8094] = true, [8095] = true, [8096] = true, [8097] = true, [8098] = true,
+  [8099] = true, [8100] = true, [8101] = true, [8112] = true, [8113] = true, [8114] = true, [8115] = true,
+  [8116] = true, [8117] = true, [8118] = true, [8119] = true, [8120] = true, [9095] = true, [10838] = true,
+  [10839] = true, [12174] = true, [12175] = true, [12176] = true, [12177] = true, [12178] = true, [12179] = true,
+  [15229] = true, [15231] = true, [15233] = true, [15279] = true, [16322] = true, [16323] = true, [16325] = true,
+  [16326] = true, [16327] = true, [16329] = true, [17368] = true, [18608] = true, [18610] = true, [20707] = true,
+  [20762] = true, [20763] = true, [20764] = true, [20765] = true, [21794] = true, [21866] = true, [23567] = true,
+  [23568] = true, [23569] = true, [23696] = true, [24412] = true, [24413] = true, [24414] = true, [27571] = true,
+  [29006] = true, [30020] = true, [470345] = true, [1289714] = true, [1290863] = true, [1290865] = true,
+  [1290867] = true, [1297109] = true, [1299440] = true, [1319421] = true, [1327754] = true, [1328119] = true,
+}
+S.DRUID = {}
+-- Healer: Flask of Distilled Wisdom | Greater Mageblood Elixir | Lesser Mana Oil | Gizzard Gum / Cerebral Cortex Compound | Kreeg's Stout Beatdown / Rumsey Rum Black Label / Gordok Green Grog | Sage's Tea / Wicked Smoothie | Greater Cleric's Elixir | Elixir of Sages / Elixir of the Whale | Elixir of the Phalanx | Troll's Blood Elixir
+S.DRUID.healer = { bis = { { 13511 }, { 250341 }, { 20747 }, { 8424, 8423 }, { 18284, 21151, 18269 }, { 249870, 249876 }, { 250333 }, { 250338, 250348 }, { 250329 }, { 3826 } }, basic = { { 13511 }, { 250341 }, { 20747 }, { 21151 }, { 249870, 249876 }, { 250333 }, { 250338, 250348 }, { 250329 }, { 3826 } } }
+-- Cat: Flask of the Titans / Flask of Natural Precision | Elixir of the Mongoose / Elixir of Greater Agility | Juju Power / Elixir of Greater Strength | Juju Might / Winterfall Firewater | Greater Mageblood Elixir | Elixir of the Phalanx / Elixir of Greater Fortitude | Swiftstrike Steak / Flank au Poivre | Kreeg's Stout Beatdown / Rumsey Rum Black Label | Dense Weightstone / Dense Sharpening Stone
+S.DRUID.cat = { bis = { { 13510, 274275 }, { 13452, 9187 }, { 12451, 9206 }, { 12460, 12820 }, { 250341 }, { 250329, 250335 }, { 250072, 250069 }, { 18284, 21151 }, { 12643, 12404 } }, basic = { { 13510, 274275 }, { 13452, 9187 }, { 9206 }, { 12820 }, { 250341 }, { 250329, 250335 }, { 250072, 250069 }, { 21151 }, { 12643, 12404 } } }
+-- Bear: Flask of the Titans / Flask of Natural Precision | Juju Power / Elixir of Greater Strength | Elixir of the Mongoose | Juju Might / Winterfall Firewater | Elixir of the Phalanx | Gift of Arthas | Greater Mageblood Elixir | Clam Linguine / Savory Turtle Stew / Bear Bruscitti / Steaming Stag Steak | Dragonbreath Chili | Rumsey Rum Black Label | Lung Juice Cocktail | Dense Weightstone / Dense Sharpening Stone
+S.DRUID.bear = { bis = { { 13510, 274275 }, { 12451, 9206 }, { 13452 }, { 12460, 12820 }, { 250329 }, { 9088 }, { 250341 }, { 250081, 250068, 250070, 250071 }, { 12217 }, { 21151 }, { 8411 }, { 12643, 12404 } }, basic = { { 13510, 274275 }, { 9206 }, { 13452 }, { 12820 }, { 250329 }, { 9088 }, { 250341 }, { 250081, 250068, 250070, 250071 }, { 12217 }, { 21151 }, { 12643, 12404 } } }
+-- Balance: Flask of Supreme Power | Greater Arcane Elixir | Elixir of Nature Power | Elixir of the Owl | Greater Mageblood Elixir | Baked Salmon / Lobster Stew | Wizard Oil
+S.DRUID.balance = { bis = { { 13512 }, { 13454 }, { 250343 }, { 250337 }, { 250341 }, { 13935, 13933 }, { 20750 } }, basic = { { 13512 }, { 13454 }, { 250343 }, { 250337 }, { 250341 }, { 13935, 13933 }, { 20750 } } }
+  end
+  consSets()
+end
 hud.showItem = function(s, def)
   local total, best = hud.itemInfo(def)
-  local id = def.iconItem or best or def.ids[1]
+  local buff, from = hud.itemBuff(def)
+  local id = def.iconItem or best or from or def.ids[1]
   local tex
   pcall(function() tex = C_Item.GetItemIconByID(id) end)
   tex = tex or 134400
   if s.itemTex ~= tex then s.icon:SetTexture(tex); s.itemTex = tex end
   glow(s)
   s.count:SetText(total > 0 and total or "")
+  if def.user and not hud.countable(id) and not hud.charged[id] then s.count:SetText("") end   -- F: a trinket you put there shows no "1"
+  if buff then   -- lit, its time left, no count
+    if buff.aura then showAura(s, buff.aura, "player")
+    else
+      s.icon:SetDesaturated(false); s:SetAlpha(1)
+      if buff.dur > 0 then s.cd:SetCooldown(buff.exp - buff.dur, buff.dur) else s.cd:Clear() end
+    end
+    s.count:SetText("")
+    return true   -- (for the consumables bag)
+  end
   local cooling, start, dur = hud.itemCooling(best or def.ids[1])
-  if cooling then
-    s.cd:SetCooldown(start, dur); s.icon:SetDesaturated(false); s:SetAlpha(0.6)
+  if cooling then   -- step 7: gray (it kept its colour, at 60%, before)
+    s.cd:SetCooldown(start, dur); s.icon:SetDesaturated(true); s:SetAlpha(0.6)
   else
     s.cd:Clear(); s.icon:SetDesaturated(total == 0); s:SetAlpha(total > 0 and 1 or 0.35)
   end
+end
+
+-- F step 2 (2026-12-18 [B]), his ask (12-16 21:5x): Action bar mode's slots take what the game's bars take, so an item
+-- (from the bags or a bar) or a macro (the macro page) can go in a slot, dropped there in Edit mode (E.takeCursor).
+-- An item is an item slot of one ID, kept even at none (dimmed with no count, as Blizzard's bar keeps it), its count
+-- shown only for what stacks or is used up. A macro is known by its name (a new macro moves the others' indexes); it
+-- shows the macro's picture, or, where that is the question mark (#showtooltip), what it casts now, and that spell's
+-- or item's cooldown. A macro deleted or renamed shows nothing; made again under the name, it is back. In Action bar
+-- mode they cast (the bar file: an item "/use item:<ID>", a macro its own text); otherwise they only show. Neither
+-- goes in a share code (a code carries 2-character name hashes, and a macro is the character's own).
+hud.countable = function(id)
+  local c, n
+  pcall(function() c = C_Item.IsConsumableItem(id) end)
+  if plain(c) then return true end
+  pcall(function() n = C_Item.GetItemMaxStackSizeByID(id) end)
+  n = plain(n)
+  return type(n) == "number" and n > 1
+end
+hud.macroIndex = function(def)
+  local i
+  pcall(function() i = GetMacroIndexByName(def.macro) end)
+  i = plain(i)
+  return (type(i) == "number" and i > 0) and i or nil
+end
+-- the macro's index, then what it casts now: a spell's ID, or else an item's ID (from its link)
+hud.macroAction = function(def)
+  local i = hud.macroIndex(def)
+  if not i then return nil end
+  local sid, iid
+  pcall(function()
+    local a, _, c = GetMacroSpell(i)   -- Forever: the spell's ID (the old client: name, rank, ID)
+    a, c = plain(a), plain(c)
+    sid = type(a) == "number" and a or (type(c) == "number" and c) or nil
+  end)
+  if not sid then
+    pcall(function()
+      local _, link = GetMacroItem(i)
+      link = plain(link)
+      iid = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+    end)
+  end
+  return i, sid, iid
+end
+hud.macroShown = function(def) return hud.macroIndex(def) ~= nil end
+hud.macroTexture = function(def, i, sid, iid)
+  if not i then i, sid, iid = hud.macroAction(def) end
+  if not i then return nil end
+  local tex
+  pcall(function() local _, t = GetMacroInfo(i); tex = plain(t) end)
+  if tex == 134400 or (type(tex) == "string" and tex:lower():find("questionmark")) then tex = nil end
+  if not tex and sid then pcall(function() tex = plain(C_Spell.GetSpellTexture(sid)) end) end
+  if not tex and iid then pcall(function() tex = plain(C_Item.GetItemIconByID(iid)) end) end
+  return tex
+end
+hud.macroBody = function(def)
+  local i, body = hud.macroIndex(def), nil
+  if i then pcall(function() body = plain((select(3, GetMacroInfo(i)))) end) end
+  return (type(body) == "string" and body ~= "") and body or nil
+end
+hud.showMacro = function(s, def)
+  local i, sid, iid = hud.macroAction(def)
+  local tex = hud.macroTexture(def, i, sid, iid) or 134400
+  if s.itemTex ~= tex then s.icon:SetTexture(tex); s.itemTex = tex end
+  glow(s); s.icon:SetDesaturated(false); s:SetAlpha(1); s.count:SetText("")
+  if sid then
+    showCooldown(s, sid)
+  elseif iid then
+    local n
+    pcall(function() n = C_Item.GetItemCount(iid) end)
+    n = plain(n) or 0
+    if hud.countable(iid) then s.count:SetText(n) end
+    local cooling, start, dur = hud.itemCooling(iid)
+    if cooling then s.cd:SetCooldown(start, dur); s:SetAlpha(0.6)
+    else s.cd:Clear(); s.icon:SetDesaturated(n == 0); s:SetAlpha(n > 0 and 1 or 0.35) end
+  else
+    s.cd:Clear()
+  end
+end
+-- an item's or macro's name (the Add list), and its label: a macro's own name, as Blizzard's bar writes it; an item's
+-- first word, as a spell's (the client names it; an item not in its cache yet has none until GET_ITEM_INFO_RECEIVED)
+hud.userName = function(def)
+  if def.kind == "macro" then return def.macro end
+  local n
+  pcall(function() n = C_Item.GetItemNameByID(def.ids[1]) end)
+  n = plain(n)
+  return type(n) == "string" and n or nil
+end
+hud.userLabel = function(def)
+  local n = hud.userName(def) or ""
+  if def.kind == "item" then n = n:match("^(%S+)") or n end
+  return n
 end
 
 -- 2.1.35: a haste proc read from a probe spell's cast time (Nature's Grace from Wrath). hud.cpBase
@@ -2619,6 +3146,12 @@ hud.showTest = function(s, def, i)
     s.count:SetText(total > 0 and total or 5); s.cd:Clear()
     return true
   end
+  if def.kind == "macro" then   -- F: its picture, no timer
+    local tex = hud.macroTexture(def) or 134400
+    if s.itemTex ~= tex then s.icon:SetTexture(tex); s.itemTex = tex end
+    s.cd:Clear()
+    return true
+  end
   if def.kind == "icd" then s.cd:Clear(); return true end
   local len
   if def.selfBuff then len = def.name == "Thorns" and 600 or 1800
@@ -2692,6 +3225,8 @@ function hud.showSlotKind(s, def, hasTarget, i)   -- 2.5.3: was showSlot, now wr
     showActive(s, def)
   elseif def.kind == "item" then
     hud.showItem(s, def)
+  elseif def.kind == "macro" then   -- F step 2
+    hud.showMacro(s, def)
   elseif def.kind == "castproc" then
     if under then glow(s); hud.mirUnder(s); return end   -- 2.2.0: the real proc, no cast-time guess
     hud.showCastProc(s, def)
@@ -2743,7 +3278,7 @@ end
 -- a druid's Moonfire). No target, a spell with no range or the wrong kind of target (a heal on an enemy), an unknown
 -- spell or a hidden answer all say nil: no red. Slots that read you (buffs) or no spell (items, the proc timer)
 -- never ask. Range's red covers Shifting Power's blue.
-hud.noRange = { buff = true, item = true, imbue = true, totem = true, icd = true }
+hud.noRange = { buff = true, item = true, imbue = true, totem = true, icd = true, macro = true }   -- F: a macro, no name to ask by
 hud.outOfRange = function(def)
   if hud.noRange[def.kind] then return false end
   local f = (C_Spell and C_Spell.IsSpellInRange) or IsSpellInRange
@@ -2783,6 +3318,7 @@ for _, d in ipairs(hud.racial) do hud.iconFile[d.name] = hud.iconFile[d.name] or
 
 -- A spell entry's picture: for its slot, and (2.4.7) for edit mode's list of the other forms' icons.
 function hud.defTexture(def)
+  if def.kind == "macro" then return hud.macroTexture(def) end   -- F step 2
   local tex = def.icon   -- 2.1.14: a fixed icon for buffs that are no spell of yours
   if not tex and def.iconSpell then pcall(function() tex = C_Spell.GetSpellTexture(LOC.loc(def.iconSpell)) end) end   -- 2.1.35
   if not tex then pcall(function() tex = C_Spell.GetSpellTexture(LOC.loc(def.name)) end) end
@@ -2953,6 +3489,7 @@ local function usable(def)
   -- 2.2.1: the Test shows every slot too, for its 15 seconds (see hud.showTest).
   if hud.showAll or hud.testing then return (not def.legacy) or known[def.name] or false end
   if def.kind == "item" then return hud.itemShown(def) end
+  if def.kind == "macro" then return hud.macroShown(def) end   -- F step 2: while the macro exists
   if def.kind == "icd" then return known[def.name] or (db and db.omenSeen) or false end
   if def.kind == "stacks" then
     return (hud.talents and (hud.talents[def.name] or 0) > 0) or (db and db.eclipseSeen) or false
@@ -2965,60 +3502,74 @@ local function usable(def)
   return true
 end
 
+-- BUILD SLOTS (2026-12-17 [B]): which icons a row keeps a slot for: every one the Test lights (hud.showAll's rule),
+-- learned or not, so a slot waits for its spell while levelling and a row never changes size. An alternative that
+-- isn't in use (unlessKnown, a legacy spell, Clearcasting in a theme that draws it elsewhere) keeps none.
+function hud.reserves(def)
+  local was = hud.showAll
+  hud.showAll = true
+  local ok = usable(def)
+  hud.showAll = was
+  return ok and true or false
+end
 -- 2.2.1, his report: "our bars need a little more spacing between the first and second row,
 -- innervate clips on "test player"". The bottom row is 14 px lower (top -122, or -134 under the
 -- combo row): the name over an Innervate (BOTTOM to the icon's TOP, +2) used to sit in the top
 -- row's label band. The frame grew by the same 14 px.
 local function buildSlots(mode)
-  wipe(activeSlots)
   hud.mirClearWants()
+  -- BUILD SLOTS (2026-12-17 [B], from Class HUD): the rows are built in their usual order from every icon they keep a
+  -- slot for (hud.reserves), learned or not; then hud.arrange gives each its slot and shows the learned ones
+  -- (activeSlots / activeRow, with .pos and .count)
+  local ok, top, row = usable, {}, {}   -- DevilHUD custom: pack learned icons with no empty gaps
   -- 2.4.7: icons added from other forms (edit mode) keep the row they have there, after this form's own. One that
   -- finds its row full goes in the other row, so a ticked icon is drawn while either row has room.
-  local capTop, capBot = maxTop(), maxBot()
   local added, over = hud.added(hud.layoutForm()), {}
+  local capTop, capBot = maxTop(), maxBot()
   for _, def in ipairs(mode.slots) do
-    if #activeSlots < capTop and usable(def) then activeSlots[#activeSlots + 1] = def end
+    if #top < capTop and ok(def) then top[#top + 1] = def end
   end
   for _, e in ipairs(added) do
-    if e.row == "top" and usable(e.def) then
-      if #activeSlots < capTop then activeSlots[#activeSlots + 1] = e.def else over[#over + 1] = e.def end
+    if e.row == "top" and ok(e.def) then
+      if #top < capTop then top[#top + 1] = e.def else over[#over + 1] = e.def end
     end
   end
-  wipe(activeRow)
   -- 2.1.26, his rule: "Mark thorns, grasp omen, each bottom row ends this way". A mode's own
   -- bottom-row slots go after Thorns (or after the shared buff its after names), in order.
   local spill = over
   over = {}
   for _, def in ipairs(BUFFROW) do
-    if #activeRow < capBot and usable(def) then activeRow[#activeRow + 1] = def end
+    if #row < capBot and ok(def) then row[#row + 1] = def end
     for _, d in ipairs(mode.long or {}) do
-      if (d.after or "Thorns") == def.name and #activeRow < capBot and usable(d) then activeRow[#activeRow + 1] = d end
+      if (d.after or "Thorns") == def.name and #row < capBot and ok(d) then row[#row + 1] = d end
     end
     for _, e in ipairs(added) do
       local d = e.def
-      if e.row == "bottom" and (d.after or "Thorns") == def.name and usable(d) then
-        if #activeRow < capBot then activeRow[#activeRow + 1] = d else over[#over + 1] = d end
+      if e.row == "bottom" and (d.after or "Thorns") == def.name and ok(d) then
+        if #row < capBot then row[#row + 1] = d else over[#over + 1] = d end
       end
     end
     if def.name == "Thorns" then
-      for _, d in ipairs(spill) do if #activeRow < capBot then activeRow[#activeRow + 1] = d end end
+      for _, d in ipairs(spill) do if #row < capBot then row[#row + 1] = d end end
     end
   end
-  for _, d in ipairs(over) do if #activeSlots < capTop then activeSlots[#activeSlots + 1] = d end end
+  for _, d in ipairs(over) do if #top < capTop then top[#top + 1] = d end end
   -- 2.4.0 (2026-10-08 [A]): hidden icons and rows (editmode.lua); freehand spots are laid in layoutRow.
-  hud.arrange(activeSlots, activeRow)
-  -- 2.5.0: Action bar mode keeps each form's icons as its buttons were set (DevilHUD_Bar.lua), so icon i is button i
+  hud.arrange(activeSlots, activeRow, { top = top, bottom = row })
+  -- 2.5.0: Action bar mode keeps each form's icons as its buttons were set (DevilHUD_Bar.lua), each with its
+  -- slot (.pos) and its row's slots (.count); DevilHUD has no utility row
   if hud.bar then hud.bar.lists(hud.modeKey, activeSlots, activeRow) end
   for i = 1, MAXSLOTS do
     local s, def = slots[i], activeSlots[i]
-    s.def = def
+    s.def, s.pos = def, activeSlots.pos and activeSlots.pos[i]
     if def then iconFor(s, def); s:Show(); hud.mirPlace(def, s); if hud.hideInPlay(def) then s:Hide() end else s:Hide(); glow(s) end
   end
   for i = 1, #rowSlots do
     local s, def = rowSlots[i], activeRow[i]
-    s.def = def
+    s.def, s.pos = def, activeRow.pos and activeRow.pos[i]
     if def then iconFor(s, def); s:Show(); hud.mirPlace(def, s); if hud.hideInPlay(def) then s:Hide() end else s:Hide() end
   end
+  slots.count, rowSlots.count = activeSlots.count, activeRow.count
   layoutRow(slots, #activeSlots, ICON, (hud.comboOn(mode) and -70 or -58) + hud.wsLift - hud.rowShift)
   -- The buff row's labels are wider than its 26 px icons (2.0.1: his screenshots read
   -- "MarkThornsGrasp"), so that row keeps at least 18 px between icons, room for each label.
@@ -3160,9 +3711,9 @@ function hud.shiftMarks(host)
   if not host.shiftLines then
     host.shiftLines = {}
     for i = 1, #F do
-      local edge = host:CreateTexture(nil, "OVERLAY", nil, -6)   -- over the fill, gloss and frame art, under the numbers
+      local edge = (host.costTop or host):CreateTexture(nil, "OVERLAY", nil, -6)   -- over the fill, gloss and frame art, under the numbers
       edge:SetColorTexture(0, 0, 0, 0.85)
-      local line = host:CreateTexture(nil, "OVERLAY", nil, -5)
+      local line = (host.costTop or host):CreateTexture(nil, "OVERLAY", nil, -5)   -- 2026-12-16: over the cost shade
       local c = MODES[F[i].mode].color
       line:SetColorTexture(c[1], c[2], c[3], 1)
       host.shiftLines[2 * i - 1], host.shiftLines[2 * i] = edge, line
@@ -3218,8 +3769,8 @@ local function update()
     modeText:SetText(T(mode.label))
     modeText:SetTextColor(mode.color[1], mode.color[2], mode.color[3])
     hud.placeStack(mode)                                   -- 2.4.6: health and the hidden bars
-    hud.bmH = (hud.comboOn(mode) and 194 or 182) + hud.rowShift
-    hud:SetHeight(hud.bmH)   -- warning line sits 10 px clear of the buff labels (2026-11-30: less what the vertical spacing takes in, hud.applyLayout)
+    hud.nativeH = (hud.comboOn(mode) and 194 or 182) + hud.rowShift   -- F (2026-12-18 [B]): Class HUD's name (was hud.bmH), which the bar file reads
+    hud:SetHeight(hud.nativeH)   -- warning line sits 10 px clear of the buff labels (2026-11-30: less what the vertical spacing takes in, hud.applyLayout)
     buildSlots(mode)
     hud.applyLayout()
     if hud.edit.on then hud.edit.fit() end
@@ -3246,8 +3797,15 @@ local function update()
     paintBar(bar, ptype)
     cur, max = setBar(bar, p, px, ptype == MANA and manaPercent or nil)
   else
-    paintBar(bar, ptype)
-    cur, max = setBar(bar, UnitPower("player"), UnitPowerMax("player"), ptype == MANA and manaPercent or nil)
+    -- Evita flash/sobreposicao ao voltar de Cat/Bear para Caster enquanto UnitPowerType ainda esta atrasado em 1 frame
+    if (key == "level" or key == "balance" or key == "resto") and ptype ~= MANA then
+      ptype = MANA
+      paintBar(bar, MANA)
+      cur, max = setBar(bar, UnitPower("player", MANA), UnitPowerMax("player", MANA), manaPercent)
+    else
+      paintBar(bar, ptype)
+      cur, max = setBar(bar, UnitPower("player"), UnitPowerMax("player"), ptype == MANA and manaPercent or nil)
+    end
   end
   local mcur, mmax
   if ptype == MANA then
@@ -3271,6 +3829,7 @@ local function update()
     bar.gain:SetText("")
   end
   if manaHost then drawGain(manaHost) end
+  if hud.costUpdate then hud.costUpdate() end              -- 2026-12-16: the cast's cost (hud.costBuild)
   hud.shiftMarks(manaHost)                                   -- 2.4.9
   hud.energyBear(preview, manaHost == manaBar)              -- 2026-11-20: energy under mana in Bear Form, when ticked
 
@@ -3421,21 +3980,24 @@ end
 --   so moving the container leaves it where it is (his, 2026-10-10: "the container still owns them when theyre
 --   unsocketed so moving it moves them").
 --   db.pieceHidden[form][piece] = true      a hidden bar or row (its socket stays, empty in play)
---   db.hidden[form][icon] = true            a hidden icon (its row closes up in play)
+--   db.ghost[form][icon] = true             2026-12-17: hidden out of Edit only (a right-click); in Edit, greyed
+--   db.hidden[form][icon] = true            a hidden icon (taken off: back from the Add list, or Reset)
 -- Snap is a grid for the container drag (his: "grid snapping").
-hud.edit = { GRID = 8 }
+hud.edit = { GRID = 20 }   -- the grid's boxes until its slider is moved, UIParent units (E.gridSize)
 local E = hud.edit
 E.PIECES = { { "bars", "Bars" }, { "top", "Top row" }, { "bottom", "Bottom row" }, { "warn", "Warnings" } }
 E.DEFAULT_ORDER = { "bars", "top", "bottom", "warn" }
 E.FORMS = { { "level", "Caster" }, { "healer", "Resto" }, { "cat", "Cat" }, { "bear", "Bear" }, { "balance", "Moonkin" } }
 
 -- an icon's key: its spell name, or for an item slot (Tea, Rage, Mana) its short label
-function hud.iconKey(d) return d and (d.name or d.short) end
+function hud.iconKey(d) return d and (d.key or d.name or d.short) end   -- F: an item's or macro's own key (E.userEntry)
 
 -- Saved data older layouts left: the 2.4.0 arrange order, row offsets (Unlock rows) and freehand spots. Sockets
 -- replace all three, so they are dropped rather than half-applied.
+local migratedOnce = false
 function E.migrate()
-  if not db then return end
+  if migratedOnce or not db then return end
+  migratedOnce = true
   db.order, db.layout, db.free, db.editUnlock = nil, nil, nil, nil
 end
 
@@ -3506,11 +4068,13 @@ function E.addedOn(A, e)
   return A and A[e.key] or false
 end
 -- 2.5.0 (2026-11-13 [C]): the rest of the druid's spells, under the forms' lists in the Add box. His: "make a separate
--- tab with the rest of the class spells on druidhud. this player wanted the ability to add common spells to the hud.
--- just add these tertiary entries below the current set of toggleable icons." Read from the spellbook's class tabs
--- (the first, General, is skipped; so are passives), less every spell some form already has. Each is a plain cooldown
--- icon (lit when ready, the sweep while it cools down) that goes at the end of the top row, and in Action bar mode it
--- casts. Keyed by the name the client gives it, which a new rank keeps.
+-- tab with the rest of the class spells on devilhud. this player wanted the ability to add common spells to the hud.
+-- just add these tertiary entries below the current set of toggleable icons." Read from the spellbook's class tabs,
+-- less passives and every spell some form (or the racials) already has. Each is a plain cooldown icon (lit when ready,
+-- the sweep while it cools down) that goes at the end of the top row, and in Action bar mode it casts. Keyed by the
+-- name the client gives it, which a new rank keeps. D (2026-12-18 [B], as Class HUD's): the first tab (General:
+-- Attack, professions) is read too, as general: those are listed only once added, by a drop from the spellbook
+-- (E.takeCursor).
 E.extraDefs, E.extraList = {}, {}
 E.customDefs, E.customList = {}, {}
 
@@ -3570,7 +4134,6 @@ function E.addCustomSkill(text, kind, row)
   end
   table.insert(db.customSkills, { key = key, name = name, kind = kind, row = row, label = (kind == "item") and nil or name })
   E.rebuildCustom()
-  -- auto-enable on the form currently being edited
   local t = E.mine("added", true)
   t[key] = true
   E.tidy("added")
@@ -3596,16 +4159,21 @@ function E.removeCustomSkill(key)
 end
 function E.scanExtras()
   local skip, list = {}, {}
-  local function mark(n) if n then skip[n] = true; skip[LOC.loc(n)] = true end end
-  local function markDef(d) mark(d.name); mark(d.base); for _, a in ipairs(d.alt or {}) do mark(a) end end
+  local function mark(n) if type(n) == "string" then skip[n] = true; skip[LOC.loc(n)] = true end end
+  local function markDef(d)
+    mark(d.name); mark(d.base)
+    for _, a in ipairs(d.alt or {}) do mark(a) end
+    for _, a in ipairs(d.totems or {}) do mark(a) end
+  end
   for _, m in pairs(MODES) do
-    for _, g in ipairs({ m.slots or {}, m.long or {} }) do for _, d in ipairs(g) do markDef(d) end end
+    for _, g in ipairs({ m.slots or {}, m.util or {}, m.long or {} }) do for _, d in ipairs(g) do markDef(d) end end
   end
   for _, d in ipairs(BUFFROW) do markDef(d) end
+  for _, d in ipairs(hud.racial or {}) do markDef(d) end
   pcall(function()
     local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or "player"
     local SPELL = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
-    for i = 1, C_SpellBook.GetNumSpellBookSkillLines() do   -- include 1 (General: professions/racials/Engineering)
+    for i = 1, C_SpellBook.GetNumSpellBookSkillLines() do   -- 1 is General: Attack, racials, professions
       local li = C_SpellBook.GetSpellBookSkillLineInfo(i)
       if li and li.itemIndexOffset and li.numSpellBookItems and not li.shouldHide then
         for j = li.itemIndexOffset + 1, li.itemIndexOffset + li.numSpellBookItems do
@@ -3618,7 +4186,7 @@ function E.scanExtras()
             local d = E.extraDefs[name] or { kind = "cd", name = name, extra = true }   -- one table for good: slots
             d.iconSpell = id                                                           -- know an icon by its entry
             E.extraDefs[name] = d
-            list[#list + 1] = { key = name, def = d, home = "other", row = "top" }
+            list[#list + 1] = { key = name, def = d, home = "other", row = "top", general = i == 1 or nil }
           end
         end
       end
@@ -3627,18 +4195,46 @@ function E.scanExtras()
   table.sort(list, function(a, b) return a.key < b.key end)
   E.extraList = list
 end
+function E.extraEntry(key) for _, e in ipairs(E.extraList) do if e.key == key then return e end end end
 
--- the icons added to a form, in the list's order (never one the form has of its own); then the other spells ticked; then custom skills
+-- F step 2 (2026-12-18 [B]): an item or a macro put in a slot (hud.showMacro's note). Saved in db.added under its own
+-- key, "item:<ID>" or "macro:<name>", so no new table: on in the spec it was put in, as a ticked other spell is. One
+-- def per key for good (slots know an icon by its entry). Its key is its iconKey and addKey too, so it never meets a
+-- spell's or a label's name.
+E.userDefs, E.userEntries = {}, {}
+function E.isUserKey(k) return type(k) == "string" and (k:find("^item:%d+$") or k:find("^macro:.")) and true or false end
+function E.userEntry(key)
+  if not E.isUserKey(key) then return nil end
+  local e = E.userEntries[key]
+  if e then return e end
+  local kind, rest = key:match("^(%a+):(.+)$")
+  local d
+  if kind == "item" then d = { kind = "item", ids = { tonumber(rest) }, keep = true }
+  else d = { kind = "macro", macro = rest } end
+  d.user, d.key, d.addKey = kind, key, key
+  E.userDefs[key] = d
+  e = { key = key, def = d, home = "user", row = "top" }
+  E.userEntries[key] = e
+  return e
+end
+
+-- the icons added to a form, in the list's order (never one the form has of its own); then the other spells ticked
 function hud.added(form)
   local A, out = db and db.added and db.added[form], {}
   local C = E.catalogue()
   for _, e in ipairs(C.list) do
     if E.addedOn(A, e) and C.native[form] and not C.native[form][e.key] then out[#out + 1] = e end
   end
+  if A then for _, e in ipairs(E.extraList) do if A[e.key] then out[#out + 1] = e end end end
   if A then
-    for _, e in ipairs(E.extraList) do if A[e.key] then out[#out + 1] = e end end
     if #E.customList == 0 and db and db.customSkills and #db.customSkills > 0 then E.rebuildCustom() end
     for _, e in ipairs(E.customList) do if A[e.key] then out[#out + 1] = e end end
+  end
+  if A then   -- F step 2: items and macros put in this spec's slots, in a fixed order
+    local u = {}
+    for k, v in pairs(A) do if v == true and E.isUserKey(k) then u[#u + 1] = k end end
+    table.sort(u)
+    for _, k in ipairs(u) do out[#out + 1] = E.userEntry(k) end
   end
   return out
 end
@@ -3699,8 +4295,9 @@ function E.order()
   return E.DEFAULT_ORDER
 end
 
--- the socketed pieces, in order (an unsocketed one is out of the stack, and the rest close up)
-function E.stack()
+-- the socketed pieces, in order (an unsocketed one is out of the stack, and the rest close up); play: as play stacks
+-- them, while editing too (hud.applyLayout's frame)
+function E.stack(play)
   local S, out = E.mine("sockets"), {}
   for _, p in ipairs(E.order()) do if not (S and S.pfloat and S.pfloat[p]) then out[#out + 1] = p end end
   return out
@@ -3712,36 +4309,39 @@ end
 function hud.spot()
   local S = E.mine("sockets")
   local s = S and S.spot
-  if s then return s[1], s[2] end
-  return db.x, db.y
+  local x, y = hud.onScreen(s and s[1] or db.x, s and s[2] or db.y, db.scale)
+  return x, y + hud.held()
 end
+-- Centered UI: this form's rows held where every other form's are (src\setups.lua, ST.hold). In the spot as read, not as saved.
+function hud.held() return hud.setups and hud.setups.up[hud.layoutForm()] or 0 end
 -- 2.4.1, his design: once any form has an Edit mode layout (its own container spot, a socket order, a row order, an
 -- unsocketed part), the menu's Unlock greys out: those forms ignore Unlock's drag. Show ticks and hidden icons do not
 -- count; they move nothing.
 hud.EDIT_LAYOUT_MSG = "Your layout is set in Edit mode. Move the HUD there, or use Reset all to use Lock again."   -- T() where shown
 function hud.hasEditLayout()
   for _, S in pairs(db and db.sockets or {}) do
-    if S.spot or S.order or S.top or S.bottom or (S.float and next(S.float)) or (S.pfloat and next(S.pfloat)) then
+    if S.spot or S.order or S.top or S.bottom or S.slots or (S.float and next(S.float)) or (S.pfloat and next(S.pfloat)) then
       return true
     end
   end
   return false
 end
 function E.setSpot(x, y)
+  hud.settle()
   local S = E.mine("sockets", true)
-  S.spot = { x, y }
+  S.spot = { x, y - hud.held() }
 end
 
 -- an unsocketed piece's or icon's place, turned from the screen's centre into the container's current spot
 function E.pieceFloat(piece)
   local S = E.mine("sockets")
   local f = S and S.pfloat and S.pfloat[piece]
-  if f then local x, y = hud.spot(); return { f[1] - x, f[2] - y } end
+  if f then local x, y = hud.spot(); local fx, fy = hud.onScreen(f[1], f[2], db.scale); return { fx - x, fy - y } end
 end
 function hud.iconFloat(def)
   local S = E.mine("sockets")
   local f = def and S and S.float and S.float[hud.iconKey(def)]
-  if f then local x, y = hud.spot(); return { f[1] - x, f[2] - y } end
+  if f then local x, y = hud.spot(); local fx, fy = hud.onScreen(f[1], f[2], db.scale); return { fx - x, fy - y } end
 end
 
 -- Each socket's top edge (from the HUD frame's top) when the pieces stack in this order. Heights: the bars 42 (54
@@ -3786,23 +4386,41 @@ function hud.layoutRel(piece)
   return x - bx, y - by
 end
 
-function hud.applyLayout()
+hud.defaults = defaults   -- (src\setups.lua: is the HUD where and as large as it first came?)
+-- The reminder line: in its socket, on the frame's bottom; in Centered UI and UI Mode over the bars (his, 2026-12-24: "Move warnings above the resource
+-- bars"; src\setups.lua). Again when Wildshape's art changes with the form: how high it reaches does too.
+function hud.placeWarn(wx, wy)
+  if not wx then wx, wy = hud.layoutRel("warn") end
+  warnText:ClearAllPoints()
+  warnText:SetPoint("BOTTOM", hud, "BOTTOM", wx, 2 + wy - (hud.squeezeGive or 0) + (hud.setups and hud.setups.warnUp() or 0))
+end
+-- how far over the frame's top a line clears what is drawn over the bars: the form's or spec's name, or Wildshape's vines and leaves (over the
+-- middle of the bars: resto's 28 over their top edge, the other trims' 9 to 14; measured in his pictures and in the race trims' files)
+function hud.overBars()
+  if hud.wsForm then return (hud.wsForm == "resto" and 28 or 15) - 16 end
+  if modeText:IsShown() then return (theme.stackOut or 0) + 1 end
+  return (theme.reachBars or 2) + 2 - 16
+end
+
+function hud.applyLayout(again)
   E.migrate()
   applyPosition()
   local wx, wy = hud.layoutRel("warn")
   -- 2026-11-30: the frame is shorter by what the vertical spacing took in, round its centre; the warning line sits
   -- on the frame's bottom, which rose by that much, so it comes back down by it
+  -- 2026-12-19 [C]: by what play's parts took in, while editing too. The greyed sockets of the rows switched
+  -- off (the utility row) counted as well, so opening Edit mode moved the whole HUD (measured: 5 px at 40%, 8.5 at
+  -- 0% and in Compact), and a part let go on its own sat that far off after Done
   local give = 0
   if hud.squeezeK() < 1 or hud.compactOn() then
-    local st = E.stack()
+    local st = E.stack(true)
     local _, hn = E.tops(st, true)
     local _, hk = E.tops(st)
     for _, p in ipairs(st) do give = give + (hn[p] - hk[p]) end
   end
   hud.squeezeGive = give
-  if hud.bmH then hud:SetHeight(hud.bmH - give) end
-  warnText:ClearAllPoints()
-  warnText:SetPoint("BOTTOM", hud, "BOTTOM", wx, 2 + wy - give)
+  if hud.nativeH then hud:SetHeight(hud.nativeH - give) end
+  hud.placeWarn(wx, wy)
   local mode = MODES[hud.layoutForm()]
   hud.wsRelayout(hud.comboOn(mode))
   hud.applyShown(hud.testing)
@@ -3810,7 +4428,11 @@ function hud.applyLayout()
   local function a(piece) return E.pieceHidden(piece) and (E.on and 0.35 or 0) or 1 end
   for _, f in ipairs({ bar, manaBar, comboBar, hpBar, hud.energyBar, sparkLayer, modeText }) do f:SetAlpha(a("bars")) end
   warnText:SetAlpha(a("warn"))
-  if E.on then E.paintHidden(); E.fit() end
+  if E.on then
+    E.fit()
+    if not (E.drag or E.dragIcon or (E.allGrip and E.allGrip.from)) then E.paintSettings() end
+  end
+  if not again and hud.setups and hud.setups.hold() then hud.applyLayout(true) end
 end
 
 -- Whether the HUD shows: "Show in" (a form unticked hides it there) and "Show HUD always" (2.4.0, his ask,
@@ -3818,6 +4440,7 @@ end
 -- the HUD holds Blizzard's aura mirrors, and alpha is safe to change in combat.
 hud.inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
 function hud.applyShown(testing)
+  testing = testing or hud.showMe   -- the How-to's Show me: the HUD in full while its parts are named
   local off = db.formShown and db.formShown[hud.modeKey or "level"] == false
   if db.showAlways == false and not hud.inCombat and not testing then off = true end
   -- 2.4.1, his: an opacity slider that "just controls opacity of the entire apparatus": the HUD (and everything on
@@ -3830,7 +4453,7 @@ end
 
 -- 2.4.5, his ask 2026-10-16: an idle fade of the HUD's own, switched on when QuietHUD (an add-on that fades the rest
 -- of his HUD when he is idle) is enabled, so a player with both sees them agree. His rules: "we arent handing control
--- of druidhud to quiethud. just druidhud can recognize its enabled and behaves accordingly", "make it recognize
+-- of devilhud to quiethud. just devilhud can recognize its enabled and behaves accordingly", "make it recognize
 -- quiethuds opacity as well", "the point is compatibility if users have both". So the HUD runs its own fade and only
 -- READS QuietHUD: whether it is loaded and switched on, and its opacity and timing settings (QuietHUDDB, its saved
 -- table; nothing is ever written to it). Any value missing or not a number falls back to QuietHUD's own default.
@@ -3911,6 +4534,8 @@ hud.combatWatch:SetScript("OnEvent", function(_, event)
 end)
 
 function E.pieceHidden(piece)
+  if piece == "cons" then return not hud.cons.on() end
+  if hud.tui and hud.tui.owns(piece) then return hud.tui.hidden(piece) end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
   local P = E.mine("pieceHidden")
   return P and P[piece] or false
 end
@@ -3921,9 +4546,23 @@ function E.hidePiece(piece, v)
   currentMode = nil; update(); hud.applyLayout()
 end
 
-function E.snap(v)
-  if not db.editSnap then return math.floor(v + 0.5) end   -- 2.4.0, his: "grid is off by default in edit"
-  return math.floor(v / E.GRID + 0.5) * E.GRID
+-- G (2026-12-16 [B]): Show grid and Snap are two boxes, as Blizzard's. db.editGrid: the lines shown (2.4.0, his: "grid
+-- is off by default in edit"); db.editSnap: snapping on, the default (false: off). The old box was both in one: E.start
+-- splits it once (db.editG).
+-- 2026-12-22 [A], his: "grid scaling, like how big the grid boxes are. thats something the default edit has and its handy":
+-- db.editGridSize, Blizzard's slider (20 to 300 by 10), and Blizzard's snapping with it: a held box's edge or middle goes to a
+-- grid line within 8 px (E.magnet), the game's frames too. Before, a drop went to the nearest 8 units, whatever was drawn.
+function E.gridOn() return db.editGrid == true end
+function E.snapOn() return db.editSnap ~= false end
+function E.snap(v) return math.floor(v + 0.5) end   -- a drop that met no line: whole units
+E.GRID_LO, E.GRID_HI, E.GRID_STEP = 10, 300, 10   -- (from 10: his, 2026-12-23, "id set its minimum value to 10 instead of 20")
+function E.gridSize()
+  local v = tonumber(db.editGridSize) or E.GRID
+  return math.max(E.GRID_LO, math.min(E.GRID_HI, v))
+end
+function E.setGridSize(v)
+  db.editGridSize = v ~= E.GRID and v or nil
+  E.drawGrid()
 end
 
 -- The container: the HUD's own spot (hud.spot: this form's, or the shared db.x / db.y), which every socket hangs off. The frame itself sits at the spot
@@ -3932,16 +4571,16 @@ end
 -- corner (BOTTOM in the lower third), so GetPoint's offsets are not from the centre. (His catch: dragged low, it
 -- "snaps back to the default position".)
 function hud.storeDragged()
+  hud.settle()
   local hx, hy = hud:GetCenter()
   local ux, uy = UIParent:GetCenter()
   local k = UIParent:GetEffectiveScale() / hud:GetEffectiveScale()
   local bx, by = hud.layoutOff("bars")
   local x, y = hx - ux * k - bx, hy - uy * k - by
-  -- in edit mode the drop snaps to the grid
   local S = E.mine("sockets")
   if E.on then E.setSpot(E.snap(x), E.snap(y))
   elseif S and S.spot then E.setSpot(math.floor(x + 0.5), math.floor(y + 0.5))
-  else db.x, db.y = math.floor(x + 0.5), math.floor(y + 0.5) end
+  else db.x, db.y = math.floor(x + 0.5), math.floor(y - hud.held() + 0.5) end
   applyPosition()
   if E.on then E.drawGrid(); E.fit() end
 end
@@ -3977,12 +4616,15 @@ function E.dropPiece(piece, i)
   currentMode = nil; update(); hud.applyLayout()
 end
 
--- Unsocket a piece: it stays where it was let go (its offset from its stock place, on the grid with Snap on).
-function E.floatPiece(piece, x, y)
+-- Unsocket a piece: it stays where it was let go (its offset from its stock place, on the grid with Snap on). G: an
+-- axis that snapped to a line (E.magnet: keepX / keepY) keeps that place, to the pixel.
+function E.floatPiece(piece, x, y, keepX, keepY)
+  hud.settle()
   local S = E.mine("sockets", true)
   S.pfloat = S.pfloat or {}
   local px, py = hud.spot()
-  S.pfloat[piece] = { E.snap(x + px), E.snap(y + py) }   -- from the screen's centre
+  S.pfloat[piece] = { keepX and math.floor(x + px + 0.5) or E.snap(x + px),
+                      keepY and math.floor(y + py + 0.5) or E.snap(y + py) }   -- from the screen's centre
   currentMode = nil; update(); hud.applyLayout()
 end
 
@@ -4004,147 +4646,573 @@ function E.socketAt(piece, y)
 end
 
 -- The icons as they stand in this form's two rows (every icon, hidden ones too, while editing).
+function E.rowList(row) return row == "top" and activeSlots or activeRow end
+function E.rowFrames(row) return row == "top" and slots or rowSlots end
 function E.rowKeys(row)
-  local list, out = row == "top" and activeSlots or activeRow, {}
+  local list, out = E.rowList(row), {}
   for i = 1, #list do out[i] = hud.iconKey(list[i]) end
   return out
 end
 
--- Drop an icon into a row at place i: it leaves its own row, the rest close up. The top row holds MAXSLOTS at most.
-function E.dropIcon(key, row, i)
-  local top, bottom = E.rowKeys("top"), E.rowKeys("bottom")
-  for _, l in ipairs({ top, bottom }) do
-    for k = #l, 1, -1 do if l[k] == key then table.remove(l, k) end end
-  end
-  local dest = row == "top" and top or bottom
-  if row == "top" and #top >= maxTop() then return false end
-  if row == "bottom" and #bottom >= maxBot() then return false end
-  local S = E.mine("sockets", true)
-  local pos, seen = #dest + 1, 0   -- i counts the socketed icons; unsocketed ones keep their places in the list
-  for k = 1, #dest do
-    if not (S.float and S.float[dest[k]]) then
-      seen = seen + 1
-      if seen == i then pos = k; break end
+-- BUILD SLOTS (2026-12-17 [B]): drop an icon on slot pos of a row (1 to the row's count). Every row's slots are saved
+-- then, empty ones as false.
+-- D (2026-12-18 [B]), his rule: "No we dont want any icons swapping around, it only gets dropped into an empty socket
+-- just like blizzard. if u drop it in a full socket it swaps places and the icon you swapped with is now held". So an
+-- empty slot takes it; on an icon, it takes that slot and the icon that was there is held (E.carry), as Blizzard's
+-- cursor takes the action a drop replaces. The slot the dropped one left stays empty: nothing moves on its own. (12-17's
+-- trade, the other icon going to the slot the dropped one left, is gone.) A slot that looks empty in Edit mode (the
+-- icon saved there is hidden, not learned or standing alone) is empty to a drop: that icon leaves the slot and takes
+-- the first empty one when it shows again.
+function E.dropIcon(key, row, pos)
+  local map = E.map
+  if not (map and E.cand and E.cand[key]) or not row then return false end
+  if not pos or pos < 1 then pos = 1 end
+
+  -- 1. Lista ordenada dos icones atualmente visiveis na barra destino (sem buracos)
+  local visKeys = {}
+  local curList = E.rowList(row)
+  for i = 1, #curList do
+    local d = curList[i]
+    local k = d and hud.iconKey(d)
+    if k and not hud.iconFloat(d) then
+      visKeys[#visKeys + 1] = k
     end
   end
-  table.insert(dest, pos, key)
-  S.top, S.bottom = top, bottom
+
+  -- 2. Remove a skill arrastada da barra de origem (pode ser a mesma ou outra barra)
+  for _, r in ipairs(E.ROW3) do
+    for p, k in pairs(map[r]) do
+      if k == key then map[r][p] = nil end
+    end
+  end
+  for i = #visKeys, 1, -1 do
+    if visKeys[i] == key then table.remove(visKeys, i) end
+  end
+
+  -- 3. Insere exatamente na posicao visual onde voce soltou (1..#visKeys+1)
+  local insertAt = math.max(1, math.min(#visKeys + 1, pos))
+  table.insert(visKeys, insertAt, key)
+
+  -- 4. Regrava map[row] compacto na nova ordem (e preserva quaisquer skills ocultas no final)
+  local extras = {}
+  local seen = {}
+  for i = 1, #visKeys do seen[visKeys[i]] = true end
+  for p = 1, hud.cap(row) do
+    local k = map[row][p]
+    if k and not seen[k] then
+      extras[#extras + 1] = k
+      seen[k] = true
+    end
+  end
+  local newMap = {}
+  for i = 1, #visKeys do newMap[i] = visKeys[i] end
+  for i = 1, #extras do newMap[#visKeys + i] = extras[i] end
+  map[row] = newMap
+
+  E.savePlaces()
+  local S = E.mine("sockets", true)
   if S.float then S.float[key] = nil; if not next(S.float) then S.float = nil end end
+  E.tidy("sockets")
   currentMode = nil; update(); hud.applyLayout()
+  say(string.format("Moved %s -> slot %d.", tostring(key), insertAt))
   return true
+end
+-- the key of the icon drawn in a row's slot pos while editing (never one standing alone), or nil
+function E.shownAt(row, pos)
+  local list = E.rowList(row)
+  for i = 1, #list do
+    local d = list[i]
+    if list.pos and list.pos[i] == pos and not hud.iconFloat(d) then return hud.iconKey(d) end
+  end
+end
+
+-- D (2026-12-18 [B]): an icon held with no mouse button down (E.carry): the one a drop replaced ("click": the next
+-- left click puts it down, wherever it is; a full-screen catcher takes that click, so the world and the windows under
+-- it don't), or an entry dragged out of the Add icons list ("drag": let go to put it down). It follows the pointer, a
+-- yellow box round the slot it would go to. Put down on a slot it goes there by E.dropIcon's rule (on an icon, that
+-- one is held next); on the trash can it is taken off; anywhere else a held icon stands alone, as a dragged one does,
+-- and an Add list entry goes back. Done or combat with an icon held: it is taken off (back in the Add icons list).
+--   e: { key, def, own (this spec's own icon), held (already on the HUD, out of every row) }
+function E.carryStart(e, mode)
+  E.carry = { key = hud.iconKey(e.def), def = e.def, entry = e, mode = mode }
+  local f = E.carryFrame
+  if not f then
+    f = CreateFrame("Frame", nil, hud)
+    f.tex = f:CreateTexture(nil, "ARTWORK"); f.tex:SetAllPoints()
+    E.carryFrame = f
+  end
+  f:SetFrameLevel(hud:GetFrameLevel() + 48)
+  f:SetSize(ICON, ICON)
+  local d, tex = e.def, nil
+  if d.kind == "item" then pcall(function() tex = C_Item.GetItemIconByID(d.ids[1]) end) else tex = hud.defTexture(d) end
+  f.tex:SetTexture(tex or 134400)
+  f:SetAlpha(1)
+  f:Show()
+  local c = E.catcher
+  if not c then
+    c = CreateFrame("Frame", "DevilHUDEditCatcher", UIParent)
+    c:SetAllPoints(UIParent)
+    c:SetFrameStrata("FULLSCREEN_DIALOG")
+    c:SetScript("OnMouseDown", function(_, btn) if btn == "LeftButton" and E.carry and E.carry.mode == "click" then E.putDown() end end)
+    E.catcher = c
+  end
+  c:EnableMouse(mode == "click")
+  c:Show()
+  c:SetScript("OnUpdate", function() E.carryMove() end)
+  if GameTooltip then GameTooltip:Hide() end
+  E.carryMove()
+  E.fit()
+  E.paintHint()
+end
+function E.carryMove()
+  local c, f = E.carry, E.carryFrame
+  if not (c and f) then return end
+  local cx, cy = E.cursor()
+  local bx, by = hud.layoutOff("bars")
+  f:ClearAllPoints(); f:SetPoint("CENTER", hud, "TOP", cx - bx, cy - by)
+  E.dropMark(c.key)
+  local click = c.mode == "click"
+  local over = click and E.overTrash()
+  E.paintTrash(click, over); f:SetAlpha(over and 0.5 or 1)
+  if not click or over or E.rowUnder() then E.lines(nil, nil) else local _, _, ax, ay = E.magnet(f, f); E.lines(ax, ay) end
+end
+function E.carryEnd()
+  E.carry = nil
+  if E.carryFrame then E.carryFrame:Hide() end
+  if E.catcher then E.catcher:SetScript("OnUpdate", nil); E.catcher:EnableMouse(false); E.catcher:Hide() end
+  E.hideGuides()
+end
+-- the cursor over one of Edit mode's own windows (a click there with an icon held keeps holding it)
+function E.overWindow()
+  local x, y = GetCursorPosition()
+  for _, w in ipairs({ E.tool, E.setFrame, E.addFrame }) do
+    if w and w:IsVisible() then
+      local s = w:GetEffectiveScale()
+      local l, r, b, t = w:GetLeft(), w:GetRight(), w:GetBottom(), w:GetTop()
+      if l and x / s >= l and x / s <= r and y / s >= b and y / s <= t then return true end
+    end
+  end
+  return false
+end
+function E.putDown()
+  local c = E.carry
+  if not c then return end
+  local click = c.mode == "click"
+  local trash = click and E.overTrash()
+  local row = not trash and E.rowUnder()
+  local pos = row and E.slotUnder(row)
+  if click and not trash and not row and E.overWindow() then return end   -- on the Edit window: still held
+  local cx, cy = E.cursor()
+  local dx, dy, ax, ay = 0, 0, nil, nil
+  if click and not trash and not row then dx, dy, ax, ay = E.magnet(E.carryFrame, E.carryFrame) end
+  E.carryEnd()
+  if trash then
+    E.takeOff(c.key)
+  elseif pos then
+    if not E.place(c.entry, row, pos) and click then E.takeOff(c.key) end
+  elseif click then
+    E.floatIcon(c.key, cx + dx, cy + dy, ax ~= nil, ay ~= nil)   -- off every row it stands alone
+  else
+    currentMode = nil; update(); hud.applyLayout()   -- an Add list entry let go off every row: nothing changes
+  end
+  E.paintHint()
+  if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
+end
+-- Done or combat (E.stop) or another spec (E.show) with an icon held: it is taken off, back in the Add icons list
+function E.carryDrop()
+  local c = E.carry
+  if not c then return end
+  E.carryEnd()
+  if c.mode == "click" then E.takeOff(c.key) end
+end
+
+-- D: an entry (this spec's own icon, another spec's, a racial, an other spell) put on slot pos of a row: shown again
+-- or ticked first, then dropped there (E.dropIcon). False, with nothing changed, when no slot can take it (every row's
+-- frames already hold an icon).
+function E.place(e, row, pos)
+  local key = hud.iconKey(e.def)
+  local undo
+  if e.held then
+    -- already on the HUD
+  elseif e.own then
+    if E.isHidden(e.def) then E.setHidden(key, false); undo = function() E.setHidden(key, true) end end
+  elseif e.key and not E.isAdded(e.key) then
+    E.setAdded(e.key, true); undo = function() E.setAdded(e.key, false) end
+  end
+  if E.dropIcon(key, row, pos) then return true end
+  if undo then undo() end
+  say(T("No room for it: take an icon off first."))
+  currentMode = nil; update(); hud.applyLayout()
+  return false
+end
+
+-- D (2026-12-18 [B]): a spell let go on a slot from the game's cursor: the spellbook, or picked off an action bar
+-- (Blizzard empties that bar slot when it is picked up). While a spell is held, every row's box shows (E.fit), whatever
+-- is selected. Called from every Edit mode box and icon (OnReceiveDrag, and a press while the cursor holds something).
+-- True when the cursor held anything (so the press starts no drag); the spell is taken (ClearCursor) only when it went
+-- on. F step 2: an item or a macro the same way (E.itemEntry, E.macroEntry); anything else (a mount, a pet, money) is
+-- refused with a line.
+function E.spellName(id)
+  local n
+  pcall(function() n = C_Spell.GetSpellName(id) end)
+  if not n then pcall(function() local i = C_Spell.GetSpellInfo(id); n = i and i.name end) end
+  return plain(n)
+end
+function E.spellEntry(name)
+  local en = LOC.en(name)
+  local function same(n) return type(n) == "string" and (n == name or n == en or LOC.loc(n) == name) end
+  local function is(d)
+    if not d or d.kind == "item" then return false end
+    if same(d.name) or same(d.base) then return true end
+    for _, a in ipairs(d.alt or {}) do if same(a) then return true end end
+    for _, a in ipairs(d.totems or {}) do if same(a) then return true end end
+    return false
+  end
+  local f, cat = hud.layoutForm(), E.catalogue()
+  local added = {}
+  for _, e in ipairs(hud.added(f)) do added[e.def] = e end
+  for k, c in pairs(E.cand or {}) do   -- on this spec's HUD already: shown, hidden, standing alone, or added
+    if is(c.def) then return added[c.def] or { key = k, def = c.def, own = true } end
+  end
+  for _, e in ipairs(cat.list) do   -- another spec's, or this race's racial
+    if is(e.def) and not (cat.native[f] and cat.native[f][e.key]) and (e.home ~= "racial" or E.racialListed(e.def)) then return e end
+  end
+  return E.extraEntry(name)   -- an other spell (the General tab's too)
+end
+-- F step 2: an item off the cursor: a slot of the HUD's own that counts it (a class's potion slot, this spec's or
+-- another's, as a dropped spell finds its icon), else an item slot of its own (E.userEntry)
+function E.itemEntry(id)
+  if type(id) ~= "number" then return nil end
+  local function has(d)
+    if not d or d.kind ~= "item" or d.ammo then return false end
+    for _, x in ipairs(d.ids or {}) do if x == id then return true end end
+    return false
+  end
+  local f, cat = hud.layoutForm(), E.catalogue()
+  local added = {}
+  for _, e in ipairs(hud.added(f)) do added[e.def] = e end
+  for k, c in pairs(E.cand or {}) do
+    if has(c.def) then return added[c.def] or { key = k, def = c.def, own = true } end
+  end
+  for _, e in ipairs(cat.list) do
+    if has(e.def) and not (cat.native[f] and cat.native[f][e.key]) then return e end
+  end
+  return E.userEntry("item:" .. id)
+end
+-- a macro off the cursor (its index on the macro page), by its name
+function E.macroEntry(index)
+  local name
+  pcall(function() name = GetMacroInfo(index) end)
+  name = plain(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  return E.userEntry("macro:" .. name)
+end
+function E.takeCursor()
+  if not E.on or E.carry then return false end
+  local kind, a, b, id = GetCursorInfo()
+  if not kind then return false end
+  if InCombatLockdown and InCombatLockdown() then return true end
+  if kind ~= "spell" and kind ~= "item" and kind ~= "macro" then say(T("Only spells, items and macros can go on the HUD.")); return true end
+  local row = E.rowUnder()
+  local pos = row and E.slotUnder(row)
+  if not pos then return true end
+  if kind ~= "spell" then
+    local e = kind == "item" and E.itemEntry(plain(a)) or (kind == "macro" and E.macroEntry(plain(a)))
+    if not e then say(T("Only spells, items and macros can go on the HUD.")); return true end
+    ClearCursor()
+    E.place(e, row, pos)
+    return true
+  end
+  id = plain(id)
+  if type(id) ~= "number" and type(a) == "number" then   -- (a spellbook slot, should the client give no ID)
+    pcall(function()
+      local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or "player"
+      local i = C_SpellBook.GetSpellBookItemInfo(a, bank)
+      id = i and plain(i.spellID)
+    end)
+  end
+  local name = type(id) == "number" and E.spellName(id)
+  local e = name and E.spellEntry(name)
+  if not e then say(T("That spell can't go on the HUD.")); return true end
+  ClearCursor()
+  E.place(e, row, pos)
+  return true
+end
+-- the game's cursor, watched while Edit mode is open (the Edit window's OnUpdate): a spell on it shows every row's box
+-- and the slot it would go to
+function E.watchCursor()
+  local k = GetCursorInfo and GetCursorInfo()
+  local spell = (k == "spell" or k == "item" or k == "macro") or nil   -- F step 2: an item or a macro too
+  if spell ~= E.cursorSpell then
+    E.cursorSpell = spell
+    E.fit()
+    if not spell and not E.carry then E.hideGuides() end
+  end
+  if spell and not E.carry then E.dropMark() end
+end
+function E.taking() return (E.carry or E.cursorSpell) and true or false end
+-- every row's slots as they stand (E.map), into this spec's saved layout: a key per slot, false for an empty one,
+-- nothing after the last icon
+function E.savePlaces()
+  local S = E.mine("sockets", true)
+  for _, r in ipairs(E.ROW3) do
+    local m, t, last = E.map[r], {}, 0
+    for p in pairs(m) do if p > last then last = p end end
+    for p = 1, last do t[p] = m[p] or false end
+    S[r] = last > 0 and t or nil
+  end
+end
+-- BUILD SLOTS: a row's Slots setting (1 to its frames), this spec only. The icons stay in their slots: past a smaller
+-- count they wait, unseen, and come back when it grows.
+function E.setSlots(row, n)
+  local S = E.mine("sockets", true)
+  S.slots = S.slots or {}
+  S.slots[row] = math.max(1, math.min(hud.cap(row), math.floor(tonumber(n) or 1)))
+  currentMode = nil; update(); hud.applyLayout()
+  if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
 end
 
 -- Unsocket an icon: it stays where it was let go (its centre, container units; on the grid with Snap on). It keeps
--- its slot in its row's list, so it is still drawn; the row closes up around the gap.
-function E.floatIcon(key, x, y)
+-- its slot in its row's list, so it is still drawn; BUILD SLOTS: its slot stays, empty (a socket in Edit mode).
+-- keepX / keepY: that axis lined up with something (E.magnet), so the grid leaves it be (as E.floatPiece).
+function E.floatIcon(key, x, y, keepX, keepY)
+  hud.settle()
   local S = E.mine("sockets", true)
   S.float = S.float or {}
   local px, py = hud.spot()
-  S.float[key] = { E.snap(x + px), E.snap(y + py) }   -- from the screen's centre
+  S.float[key] = { keepX and math.floor(x + px + 0.5) or E.snap(x + px),
+                   keepY and math.floor(y + py + 0.5) or E.snap(y + py) }   -- from the screen's centre
   currentMode = nil; update(); hud.applyLayout()
 end
 
--- buildSlots' lists, put in this form's socket order: icons the player placed go where they were put, in that
--- order; icons not placed yet (a spell learned since) keep their stock row, after the placed ones. In play a hidden
--- icon leaves its row and the row closes up; while editing it stays, greyed, so a click brings it back.
-function hud.arrange(top, bottom)
+-- BUILD SLOTS (2026-12-17 [B], from Class HUD): every row is a fixed number of slots, his "new action bars with
+-- invisible sockets that are visible in edit mode" (23:1x, 12-16). stock: the icons each row keeps a slot for
+-- (buildSlots), in its usual order. Each icon gets one slot:
+--   1. its saved one: db.sockets[form].top / bottom hold a key or false (an empty slot) per slot. A list saved before
+--      slots has no false, so it reads packed from slot 1;
+--   2. else, in a row with nothing saved, its place in the row's usual order (an icon that starts hidden after the rest,
+--      so a row looks as it always has);
+--   3. else the first empty slot in its row, then in the other (top -> bottom, bottom -> top).
+-- A row has S.slots[row] slots (its Slots setting), or by default as many as its usual icons that don't start hidden,
+-- grown to the last one shown (an added icon, one ticked back on), never more than its frames. An icon past a smaller
+-- count keeps its slot and comes back when the count grows (Blizzard's own). The slot of an icon not learned, hidden or
+-- taken off stays empty: in play nothing is drawn there and nothing shifts; in Edit mode it is a dark socket (layoutRow).
+-- Out: top / bottom hold the icons shown, in slot order, with .pos (each one's slot) and .count (the row's slots). In
+-- play a hidden row shows nothing (count 0); while editing it keeps its icons, greyed, so it can be shown.
+-- DevilHUD has two rows (Class HUD's utility row isn't in it), so E.ROW3 lists two; the name is Class HUD's.
+E.ROW3 = { "top", "bottom" }
+E.SPILL = { top = { "top", "bottom" }, bottom = { "bottom", "top" } }
+function hud.cap(r) return r == "top" and maxTop() or maxBot() end
+function hud.arrange(top, bottom, stock)
   local S = E.mine("sockets")
-  if S and (S.top or S.bottom) then
-    local def, home = {}, {}
-    for _, d in ipairs(top) do local k = hud.iconKey(d); if k then def[k], home[k] = d, "top" end end
-    for _, d in ipairs(bottom) do local k = hud.iconKey(d); if k then def[k], home[k] = d, "bottom" end end
-    local nt, nb, used = {}, {}, {}
-    local function put(list, k, cap)
-      if def[k] and not used[k] and #list < cap then list[#list + 1] = def[k]; used[k] = true end
+  local out, cand, order = { top = top, bottom = bottom }, {}, {}
+  stock = stock or { top = { unpack(top) }, bottom = { unpack(bottom) } }
+  for _, r in ipairs(E.ROW3) do
+    order[r] = {}
+    for pass = 1, 2 do   -- the icons that start hidden after the rest
+      for _, d in ipairs(stock[r]) do
+        local k = hud.iconKey(d)
+        if k and not cand[k] and (pass == 2) == (d.off and true or false) then
+          order[r][#order[r] + 1] = k
+          cand[k] = { def = d, row = r, at = #order[r] }
+        end
+      end
     end
-    for _, k in ipairs(S.top or {}) do put(nt, k, maxTop()) end
-    for _, k in ipairs(S.bottom or {}) do put(nb, k, maxBot()) end
-    for _, d in ipairs(top) do put(nt, hud.iconKey(d), maxTop()) end
-    for _, d in ipairs(bottom) do put(nb, hud.iconKey(d), maxBot()) end
-    for _, d in ipairs(top) do put(nb, hud.iconKey(d), maxBot()) end   -- a full top row spills into the bottom
-    wipe(top); wipe(bottom)
-    for i = 1, #nt do top[i] = nt[i] end
-    for i = 1, #nb do bottom[i] = nb[i] end
   end
-  if E.on then return end
-  if E.pieceHidden("top") then wipe(top) end
-  if E.pieceHidden("bottom") then wipe(bottom) end
-  if not E.mine("hidden") then return end
-  for _, list in ipairs({ top, bottom }) do
-    for i = #list, 1, -1 do if E.isHidden(list[i]) then table.remove(list, i) end end
+  local map, count, saved, placed = {}, {}, {}, {}
+  local carried = E.carry and E.carry.key   -- D: an icon held (E.carry) is out of every row until it is put down
+  if carried and cand[carried] then placed[carried] = true end
+  for _, r in ipairs(E.ROW3) do
+    map[r] = {}
+    local n = S and S.slots and tonumber(S.slots[r])
+    count[r] = n and math.max(1, math.min(hud.cap(r), math.floor(n))) or nil
+    saved[r] = S and type(S[r]) == "table" and S[r] or nil
+    for p, k in pairs(saved[r] or {}) do   -- 1. saved slots
+      if type(p) == "number" and p >= 1 and p <= hud.cap(r) and cand[k] and not placed[k] and not map[r][p] then
+        map[r][p] = k; placed[k] = true
+      end
+    end
   end
+  for _, r in ipairs(E.ROW3) do   -- 2. a row with nothing saved: its usual order
+    if not saved[r] then
+      for _, k in ipairs(order[r]) do
+        local at = cand[k].at
+        if not placed[k] and at <= hud.cap(r) and not map[r][at] then map[r][at] = k; placed[k] = true end
+      end
+    end
+  end
+  local function free(r)
+    for p = 1, count[r] or hud.cap(r) do if not map[r][p] then return p end end
+  end
+  for _, r in ipairs(E.ROW3) do   -- 3. the rest: the first empty slot, its own row first
+    for _, k in ipairs(order[r]) do
+      if not placed[k] then
+        for _, r2 in ipairs(E.SPILL[r]) do
+          local p = free(r2)
+          if p then map[r2][p] = k; placed[k] = true; break end
+        end
+      end
+    end
+  end
+  E.room = {}   -- whether a row has an empty slot left for one more (the Add icons list's "full")
+  for _, r in ipairs(E.ROW3) do E.room[r] = free(r) ~= nil end
+  for _, r in ipairs(E.ROW3) do
+    local base, last = 0, 0
+    for _, k in ipairs(order[r]) do if not cand[k].def.off then base = base + 1 end end
+    for p, k in pairs(map[r]) do if p > last and not E.isHidden(cand[k].def) then last = p end end
+    count[r] = count[r] or math.min(hud.cap(r), math.max(base, last))
+    local l, off = out[r], not E.on and E.pieceHidden(r)
+    wipe(l)
+    l.pos, l.count = {}, off and 0 or count[r]
+    if not off then
+      for p = 1, count[r] do
+        local k = map[r][p]
+        local d = k and cand[k].def
+        -- DevilHUD custom: compacta icones sem buracos; no Edit Mode mostra apenas +1 slot vazio para arrastar!
+        if d and usable(d) and not E.isHidden(d) and (E.on or not E.isGhost(d)) then
+          l[#l + 1] = d
+          l.pos[#l] = #l
+        end
+      end
+      if not E.on then
+        l.count = #l
+      else
+        l.count = math.min(hud.cap(r), #l + 1)
+      end
+    end
+  end
+  E.map, E.cand, E.count = map, cand, count
 end
 
 -- buildSlots asks this of each icon after showing it (a freehand leftover; a hidden icon is now out of its row)
 function hud.hideInPlay() return false end
 
--- One mover per piece: a blue box over it with its name, Blizzard Edit Mode's look; yellow while held.
--- Press and pull: past a few pixels the piece comes out of its socket and follows the cursor; let go and it drops
--- into the nearest socket.
-local function moverFor(key, label)
-  local m = CreateFrame("Frame", nil, hud)
-  m:SetFrameLevel(hud:GetFrameLevel() + 40)
-  m.fill = m:CreateTexture(nil, "BACKGROUND")
-  m.fill:SetAllPoints()
-  m.edges = {}
-  for i = 1, 4 do m.edges[i] = m:CreateTexture(nil, "BORDER") end
-  m.edges[1]:SetPoint("TOPLEFT"); m.edges[1]:SetPoint("TOPRIGHT"); m.edges[1]:SetHeight(1)
-  m.edges[2]:SetPoint("BOTTOMLEFT"); m.edges[2]:SetPoint("BOTTOMRIGHT"); m.edges[2]:SetHeight(1)
-  m.edges[3]:SetPoint("TOPLEFT"); m.edges[3]:SetPoint("BOTTOMLEFT"); m.edges[3]:SetWidth(1)
-  m.edges[4]:SetPoint("TOPRIGHT"); m.edges[4]:SetPoint("BOTTOMRIGHT"); m.edges[4]:SetWidth(1)
-  -- the name sits left of the box, where the HUD has open space, so it never covers an icon
-  m.name = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  m.name:SetPoint("RIGHT", m, "LEFT", -6, 0)
-  m.name:SetJustifyH("RIGHT")
-  m.name:SetText(T(label))
-  function m.paint(held)
-    local r, g, b = 0.25, 0.6, 1
-    if held then r, g, b = 1, 0.82, 0 end
-    m.fill:SetColorTexture(r, g, b, 0.28)
-    m.name:SetTextColor(r, g, b)
-    for i = 1, 4 do m.edges[i]:SetColorTexture(r, g, b, 1) end
-  end
-  m.paint(false)
-  m:EnableMouse(true)
-  m:SetScript("OnMouseDown", function(_, btn) if btn == "LeftButton" then E.grabPiece(key) end end)
-  m:SetScript("OnMouseUp", function() E.release() end)
-  -- Hide, right of the box; the box itself stays while editing so it can be unticked
-  m.hide = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
-  m.hide:SetSize(22, 22)
-  m.hide:SetPoint("LEFT", m, "RIGHT", 4, 0)
-  m.hide.label = m.hide:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  m.hide.label:SetPoint("LEFT", m.hide, "RIGHT", 0, 1)
-  LOC.fix(m.hide.label, "Hide")
-  m.hide:SetScript("OnClick", function(self) E.hidePiece(key, self:GetChecked()) end)
-  if key == "bars" then
-    -- 2.4.6: a Show row under Hide, one box per bar and the Wildshape art, ticked while it shows in this form (a
-    -- player asked for the combo row, to show another add-on's; his: "make each bar hideable", "make the arts
-    -- hideable for each form", then "switch these buttons to say show and be checked"). E.paintHidden shows the ones
-    -- this form has and lines them up.
-    m.subs = {}
-    m.showLabel = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    LOC.fix(m.showLabel, "Show:")
-    for _, b in ipairs({ { "health", "Health" }, { "power", "Power" }, { "combo", "Combo" }, { "mana", "Mana" },
-                         { "art", "Art" } }) do
-      local c = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
-      c:SetSize(20, 20)
-      c.label = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-      c.label:SetPoint("LEFT", c, "RIGHT", 0, 1)
-      LOC.fix(c.label, b[2])
-      c.key = b[1]
-      c:SetScript("OnClick", function(self) E.hidePiece(self.key, not self:GetChecked()) end)
-      m.subs[#m.subs + 1] = c
-      m["hide" .. b[2]] = c
+-- G (2026-12-16 [B]): Edit mode the Blizzard way, in place of the sockets' green and blue boxes and Shift + drag (his:
+-- "our socket system is clever by design but a little clunky in practice"; the mock-up approved 21:5x: "mock up looks
+-- good lets proceed with it and see how it feels"). Every piece wears Blizzard's own Edit Mode box: the nine-slice
+-- layout of EditModeSystemTemplates.lua with the atlases editmode-actionbar-highlight (blue) and -selected (yellow).
+--   Nothing selected  the HUD's stack is one box (E.grip); a piece pulled out of it has a box of its own. A press and
+--                     drag moves the HUD; a click selects it.
+--   The HUD selected  (E.sel = "hud") each part shows its box. A click on one selects it; a drag pulls it out: let go
+--                     over the stack and it takes that place (a red line marks where), anywhere else and it stands
+--                     alone, snapped on the drop to the screen's centre and edges and the other pieces' edges.
+--   A part selected   (E.sel = "top" ...) a row's icons are action-bar slots: drag one onto another and that one is held (D),
+--                     onto an empty slot to go there, off every row to stand it alone (2026-12-17); a right-click
+--                     takes it off the HUD (back to the Add icons list).
+-- The selection's settings are in one window at Blizzard's spot (E.settings). The saved data is the sockets' own
+-- (db.sockets order / pfloat / float / spot, hidden, pieceHidden, added), so every layout and share code carries over.
+E.NINE = {
+  TopRightCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = 8, y = 8 },
+  TopLeftCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = -8, y = 8 },
+  BottomLeftCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = -8, y = -8 },
+  BottomRightCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = 8, y = -8 },
+  TopEdge = { atlas = "_%s-NineSlice-EdgeTop" },
+  BottomEdge = { atlas = "_%s-NineSlice-EdgeBottom" },
+  LeftEdge = { atlas = "!%s-NineSlice-EdgeLeft" },
+  RightEdge = { atlas = "!%s-NineSlice-EdgeRight" },
+  Center = { atlas = "%s-NineSlice-Center", x = -8, y = 8, x1 = 8, y1 = -8 },
+}
+E.ROWS = { top = true, bottom = true }   -- DevilHUD: two rows
+E.NAMES = {}
+for _, p in ipairs(E.PIECES) do E.NAMES[p[1]] = p[2] end
+E.NAMES.cons = "Consumables"   -- 2026-12-20: the consumables bag, a window of its own, has a box and settings here too
+function E.nameOf(k) if k == "hud" then return "DevilHUD" end return T(E.NAMES[k] or k) end
+
+-- A box's look: selected (yellow) or not (blue). noCenter leaves only its frame: the HUD's round its parts, a selected
+-- row's round its icons (they stay in reach).
+function E.paintBox(f, selected, noCenter)
+  local kit = selected and "editmode-actionbar-selected" or "editmode-actionbar-highlight"
+  if f.kit ~= kit then
+    f.kit = kit
+    if NineSliceUtil and NineSliceUtil.ApplyLayout then
+      NineSliceUtil.ApplyLayout(f, E.NINE, kit)
+    else   -- no NineSliceUtil (the dry tests): a flat fill in the atlases' colours
+      f.flat = f.flat or f:CreateTexture(nil, "BACKGROUND")
+      f.flat:SetAllPoints()
+      if selected then f.flat:SetColorTexture(1, 0.82, 0, 0.25) else f.flat:SetColorTexture(0.25, 0.6, 1, 0.28) end
     end
   end
+  f.noCenter = noCenter and true or false
+  if type(f.Center) == "table" then f.Center:SetShown(not noCenter) end
+  if f.flat then f.flat:SetShown(not noCenter) end
+end
+
+-- Hover, as Blizzard's: the box brightens and the tooltip names it, "Click to edit" while it isn't selected.
+function E.hover(m, on)
+  if on and not m.glow and NineSliceUtil and NineSliceUtil.ApplyLayout then
+    m.glow = CreateFrame("Frame", nil, m)
+    m.glow:SetAllPoints(); m.glow:SetAlpha(0.4)
+    NineSliceUtil.ApplyLayout(m.glow, E.NINE, "editmode-actionbar-highlight")
+  end
+  local busy = E.drag or E.dragIcon or E.carry or (E.allGrip and E.allGrip.moved)
+  if m.glow then
+    if type(m.glow.Center) == "table" then m.glow.Center:SetShown(not m.noCenter) end
+    m.glow:SetShown(on and not busy and true or false)
+  end
+  if not GameTooltip then return end
+  if on and not busy then
+    GameTooltip:SetOwner(m, "ANCHOR_CURSOR")
+    GameTooltip:SetText(E.nameOf(m.key))
+    if E.sel ~= m.key then GameTooltip:AddLine(T("Click to edit"), 1, 1, 1) end
+    GameTooltip:Show()
+  else
+    GameTooltip:Hide()
+  end
+end
+
+-- A box's words: the selected part's name left of it (yellow), the selected HUD's above it; a hidden part says so
+-- inside its box, dimmed.
+function E.labelBox(m)
+  local k, t = m.key, m.label
+  local hidden = k ~= "hud" and E.pieceHidden(k)
+  m:SetAlpha((hidden and E.sel ~= k) and 0.55 or 1)
+  t:ClearAllPoints()
+  if E.sel == k then
+    t:SetFontObject("GameFontHighlightLarge")
+    if k == "hud" then t:SetPoint("BOTTOM", m, "TOP", 0, 10); t:SetTextColor(1, 1, 1)
+    else t:SetPoint("RIGHT", m, "LEFT", -14, 0); t:SetTextColor(1, 0.82, 0) end
+    t:SetText(hidden and T("%s (hidden)"):format(E.nameOf(k)) or E.nameOf(k))
+    t:Show()
+  elseif hidden then
+    t:SetFontObject("GameFontHighlight"); t:SetTextColor(1, 1, 1)
+    t:SetPoint("CENTER", m, "CENTER", 0, 0)
+    t:SetText(T("Hidden"))
+    t:Show()
+  else
+    t:Hide()
+  end
+end
+
+-- One box per piece. A press pulls it once the cursor has moved 4 px; a click selects it.
+local function moverFor(key)
+  local m = CreateFrame("Frame", nil, hud)
+  m:SetFrameLevel(hud:GetFrameLevel() + 40)
   m.key = key
+  m.label = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  m.label:Hide()
+  E.paintBox(m, false)
+  m:EnableMouse(true)
+  m:SetScript("OnMouseDown", function(_, btn) if btn == "LeftButton" and not E.takeCursor() then E.grabPiece(key) end end)
+  m:SetScript("OnMouseUp", function() E.release() end)
+  m:SetScript("OnReceiveDrag", function() E.takeCursor() end)   -- D: a spell from the spellbook
+  m:SetScript("OnEnter", function(self) E.hover(self, true) end)
+  m:SetScript("OnLeave", function(self) E.hover(self, false) end)
   return m
 end
 
--- Press on a piece (its box, or an icon in it without Shift): it pulls out once the cursor has moved 4 px.
+-- What is selected: nil, "hud" or a piece. The boxes, the icons in reach, the settings window and the hint follow it.
+function E.select(sel)
+  if sel ~= nil and sel ~= "hud" and not E.NAMES[sel] then sel = nil end
+  E.sel = sel
+  E.fit()
+  E.paintSettings()
+end
+
+-- Press on a piece's box: it pulls out once the cursor has moved 4 px.
 function E.grabPiece(piece)
   local x, y = E.cursor()
   E.held = { piece = piece, x = x, y = y }
+  if GameTooltip then GameTooltip:Hide() end
   local m = E.movers[piece]
   m:SetScript("OnUpdate", function()
     local h = E.held
@@ -4152,60 +5220,129 @@ function E.grabPiece(piece)
     local cx, cy = E.cursor()
     if not E.drag and math.abs(cx - h.x) + math.abs(cy - h.y) <= 4 then return end
     E.drag = { piece = piece, dx = cx - h.x, dy = cy - h.y }
-    m.paint(true)
     hud.applyLayout()
+    E.guide(piece)
   end)
 end
 
--- Press on an icon with Shift: it pulls out of its row and follows the cursor.
+-- Press on an icon in reach (any row's once something is selected, or one standing alone): it pulls out once the cursor
+-- has moved 4 px; a press that never pulls selects its row.
+-- Its empty slot stays while it is held; a yellow box round a slot marks where it would go, and off every row red lines
+-- show what it would line up with: let go there and it stands alone (2026-12-17; it used to come off the HUD).
 function E.grabIcon(s)
   local x, y = E.cursor()
   E.held = { icon = s, x = x, y = y, key = hud.iconKey(s.def) }
+  if GameTooltip then GameTooltip:Hide() end
   s:SetScript("OnUpdate", function(self)
     local h = E.held
     if not h then return end
     local cx, cy = E.cursor()
     if not h.moved and math.abs(cx - h.x) + math.abs(cy - h.y) <= 4 then return end
-    if not h.moved then h.moved = true; E.dragIcon = self; E.fit() end
+    -- the empty slot it leaves, drawn while it is held; an icon standing alone left no slot there, so nothing is drawn
+    -- (2026-12-17 [B], his: "it leaves behind its socket box until its found its new location")
+    if not h.moved then
+      h.moved = true
+      if not hud.iconFloat(self.def) then E.holeAt(self) end
+      E.dragIcon = self; E.fit()
+    end
     local bx, by = hud.layoutOff("bars")   -- container units to the frame's own
+    -- 2026-12-17 [B], his: "when i drag the icon its not centered on the cursor. its kind of diagonally up and to the
+    -- right of the cursor": held centred on the pointer. The arrow stays (his: "its ok if the cursor is visible"; a
+    -- SetCursor to Blizzard's blank texture didn't hide it in Forever, 02:08). The yellow box round the target slot
+    -- draws above it (E.dropMark).
     self:ClearAllPoints()
     self:SetPoint("CENTER", hud, "TOP", cx - bx, cy - by)
+    E.dropMark(h.key)
+    -- 2026-12-17: off every row it would stand alone: the red lines show what it would line up with
+    local over = E.overTrash()   -- 2026-12-17: the trash can lit while an icon is held, red with it over the can
+    E.paintTrash(true, over); self:SetAlpha(over and 0.5 or 1)
+    if over or E.rowUnder() then E.lines(nil, nil) else local _, _, ax, ay = E.magnet(self, self); E.lines(ax, ay) end
   end)
 end
 
--- Let go: a pulled piece drops into the nearest socket; a pulled icon drops into the row under the cursor, between
--- the icons where it lands (off every row, it goes back where it was); a press that never pulled is a click.
+-- A held piece's middle, container units, from where it is now (the drag included)
+function E.heldMid(piece)
+  local _, oy = hud.layoutOff(piece)
+  local tops = E.tops(E.DEFAULT_ORDER, true)   -- 2026-11-30: oy is from today's stock place
+  local _, hgt = E.tops(E.DEFAULT_ORDER)
+  return (tops[piece] or 0) + oy - (hgt[piece] or 0) / 2
+end
+
+-- Let go. A pulled piece over the stack takes the socket nearest its middle; anywhere else it stands alone, snapped
+-- (E.magnet). A pulled icon goes onto the slot under the cursor (D: an icon there is held next, E.dropIcon); off every row
+-- it stands alone, lined up the same way (2026-12-17). A press that never pulled is a click: on
+-- a box it selects that piece; on an icon it selects the icon's row (2026-12-18; G: a click no longer hides an icon).
 function E.release()
   local h = E.held
   E.held = nil
   if not h then return end
+  E.hideGuides()
   if h.piece then
     local m = E.movers[h.piece]
-    m:SetScript("OnUpdate", nil); m.paint(false)
+    m:SetScript("OnUpdate", nil)
     if E.drag then
+      local mid, inside = E.heldMid(h.piece), E.inContainer(E.cursor())
       local ox, oy = hud.layoutOff(h.piece)   -- where it is now, drag included
-      local tops = E.tops(E.DEFAULT_ORDER, true)   -- 2026-11-30: oy is from today's stock place
-      local _, hgt = E.tops(E.DEFAULT_ORDER)
-      local mid = tops[h.piece] + oy - hgt[h.piece] / 2   -- its middle, container units
+      local dx, dy, ax, ay = 0, 0, nil, nil
+      if not inside then dx, dy, ax, ay = E.magnet(m, h.piece) end
       E.drag = nil
-      if E.inContainer(E.cursor()) then E.dropPiece(h.piece, E.socketAt(h.piece, mid))
-      else E.floatPiece(h.piece, ox, oy) end
-    elseif h.icon then
-      E.toggleHide(hud.iconKey(h.icon.def))
+      if inside then E.dropPiece(h.piece, E.socketAt(h.piece, mid))
+      else E.floatPiece(h.piece, ox + dx, oy + dy, ax ~= nil, ay ~= nil) end
+    else
+      E.select(h.piece)
     end
     return
   end
   local s = h.icon
   s:SetScript("OnUpdate", nil)
+  s:SetAlpha(1)
   E.dragIcon = nil
-  if not h.moved then E.toggleHide(h.key); return end
-  local cx, cy = E.cursor()
+  if not h.moved then E.select(s.row); return end   -- 2026-12-18: a click on an icon selects its row (its settings)
   local row = E.rowUnder()
-  if row then
-    if not E.dropIcon(h.key, row, E.placeIn(row, h.key)) then currentMode = nil; update(); hud.applyLayout() end
+  if E.overTrash() then
+    E.takeOff(h.key)   -- 2026-12-17: the trash can
+  elseif row then
+    if not E.dropIcon(h.key, row, (E.slotUnder(row))) then
+      currentMode = nil; update(); hud.applyLayout()
+    end
   else
-    E.floatIcon(h.key, cx, cy)   -- off every row: unsocketed, where it was let go
+    -- 2026-12-17 [B], his look at the slots: "we want the icons to live on their own if people want that level of
+    -- customization" ("when i drag one out it disappears"). Off every row it stands alone where it is drawn (centred
+    -- on the pointer), lined up as a part is (E.magnet). Its row keeps its slot, empty. Right-click takes an icon off
+    -- now (E.hookIcon).
+    local cx, cy = E.cursor()
+    local dx, dy, ax, ay = E.magnet(s, s)
+    E.floatIcon(h.key, cx + dx, cy + dy, ax ~= nil, ay ~= nil)
   end
+end
+
+-- G: an icon taken off the HUD (a right-click in Edit mode since 2026-12-17; before, a drop off every row): an icon
+-- added from another spec (or a racial) is unticked, one of this spec's own is hidden in this spec, and neither stands
+-- alone any more. It waits in the Add icons list.
+function E.takeOff(key)
+  local S = E.mine("sockets")
+  if S and S.float and S.float[key] then S.float[key] = nil; if not next(S.float) then S.float = nil end; E.tidy("sockets") end
+  local G = E.mine("ghost")   -- 2026-12-17: brought back, it shows
+  if G and G[key] then G[key] = nil; E.tidy("ghost") end
+  local def
+  for _, l in ipairs({ activeSlots, activeRow }) do
+    for _, d in ipairs(l) do if hud.iconKey(d) == key then def = d end end
+  end
+  if not def and E.cand and E.cand[key] then def = E.cand[key].def end   -- D: one held, out of every row
+  local cat, f = E.catalogue(), hud.layoutForm()
+  local ak = def and hud.addKey(def)
+  if ak and cat.byKey[ak] and not (cat.native[f] and cat.native[f][ak]) and E.isAdded(ak) then E.setAdded(ak, false)
+  elseif def and (def.extra or def.user) then E.setAdded(key, false)   -- D: an other spell is unticked (hidden, it stayed ticked); F: an item or macro too
+  else E.setHidden(key, true) end
+end
+-- this spec's icon shown or hidden (saved only when it differs from how the icon starts, 0.3.8)
+function E.setHidden(key, v)
+  v = v and true or false
+  local H = E.mine("hidden", true)
+  if v == E.offByDefault(key) then H[key] = nil else H[key] = v end
+  E.tidy("hidden")
+  currentMode = nil; update(); hud.applyLayout()
+  if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
 end
 
 -- The container's box, container units: the HUD's width and the socketed stack's height, a little margin round it.
@@ -4234,139 +5371,382 @@ function E.rowUnder()
   end
 end
 
--- where in a row the dropped icon goes: after every other icon whose middle is left of the cursor
-function E.placeIn(row, key)
+-- BUILD SLOTS: the slot a drop lands on, the nearest middle to the cursor among the row's slots (its icons, its empty
+-- sockets, and the held icon's own slot); and the frame drawn there, for the yellow box round it (E.dropMark).
+function E.slotUnder(row)
   local x = GetCursorPosition()
-  local list, n = row == "top" and slots or rowSlots, row == "top" and #activeSlots or #activeRow
-  local i = 1
-  for k = 1, n do
-    local s = list[k]
-    if s.def and hud.iconKey(s.def) ~= key and not hud.iconFloat(s.def) then
-      local cx = s:GetCenter()
-      if cx and cx * s:GetEffectiveScale() < x then i = i + 1 end
+  local m = E.movers and E.movers[row]
+  if m and m:IsShown() then
+    local sc = m:GetEffectiveScale()
+    local l, r = m:GetLeft(), m:GetRight()
+    local cur = E.rowList(row)
+    local total = (cur and cur.count) or (cur and #cur) or 1
+    if sc and sc > 0 and l and r and r > l and total >= 1 then
+      local pct = ((x / sc) - l) / (r - l)
+      local idx = math.floor(pct * total) + 1
+      if idx < 1 then idx = 1 elseif idx > total then idx = total end
+      local frames = E.rowFrames(row)
+      local fr = frames and frames[idx]
+      return idx, fr
     end
   end
-  return i
+  local best, far, frame
+  local function try(f, p)
+    if not (f and p and f:IsShown()) then return end
+    local cx = f:GetCenter()
+    local d = cx and math.abs(cx * f:GetEffectiveScale() - x)
+    if d and (not far or d < far) then best, far, frame = p, d, f end
+  end
+  local list = E.rowFrames(row)
+  for k = 1, #E.rowList(row) do
+    local s = list[k]
+    if s ~= E.dragIcon and s.def and not hud.iconFloat(s.def) then try(s, s.pos) end
+  end
+  for _, h in ipairs(list.holes or {}) do try(h, h.pos) end
+  if E.hole and E.hole.row == row then try(E.hole, E.hole.pos) end
+  return best, frame
 end
 
--- The container: green, under the bars' boxes, over the whole stack. Drag it to move the HUD. Works locked or not;
--- the lock is for play.
+-- G: the held icon's empty slot, a dark square where it was (Blizzard's empty action button)
+function E.holeAt(s)
+  local f = E.hole
+  if not f then
+    f = CreateFrame("Frame", nil, hud)
+    f.bg = f:CreateTexture(nil, "ARTWORK"); f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.07, 0.85)
+    f.edge = f:CreateTexture(nil, "BORDER")
+    f.edge:SetPoint("TOPLEFT", -1, 1); f.edge:SetPoint("BOTTOMRIGHT", 1, -1); f.edge:SetColorTexture(0.45, 0.45, 0.5, 0.9)
+    E.hole = f
+  end
+  f:SetFrameLevel(hud:GetFrameLevel() + 44)
+  f.pos, f.row = s.pos, s.row   -- BUILD SLOTS: a drop back on it puts the icon back
+  f:SetSize(s:GetWidth(), s:GetHeight())
+  f:ClearAllPoints()
+  local p1, rel, p2, px, py = s:GetPoint(1)
+  if p1 then f:SetPoint(p1, rel, p2, px, py) end
+  f:Show()
+end
+
+-- G: where the held icon would go: a yellow box round the slot it would land on (BUILD SLOTS: the line between two
+-- icons went with the fixed slots). Off every row it stands alone; over the trash can it dims (E.grabIcon).
+function E.dropMark(key)
+  local line, box = E.markLine, E.markBox
+  if not line then
+    line = CreateFrame("Frame", nil, hud)
+    line.t = line:CreateTexture(nil, "OVERLAY"); line.t:SetAllPoints(); line.t:SetColorTexture(1, 0.82, 0, 1)
+    box = CreateFrame("Frame", nil, hud)
+    box.e = {}
+    for i = 1, 4 do box.e[i] = box:CreateTexture(nil, "OVERLAY"); box.e[i]:SetColorTexture(1, 0.82, 0, 1) end
+    box.e[1]:SetPoint("TOPLEFT"); box.e[1]:SetPoint("TOPRIGHT"); box.e[1]:SetHeight(2)
+    box.e[2]:SetPoint("BOTTOMLEFT"); box.e[2]:SetPoint("BOTTOMRIGHT"); box.e[2]:SetHeight(2)
+    box.e[3]:SetPoint("TOPLEFT"); box.e[3]:SetPoint("BOTTOMLEFT"); box.e[3]:SetWidth(2)
+    box.e[4]:SetPoint("TOPRIGHT"); box.e[4]:SetPoint("BOTTOMRIGHT"); box.e[4]:SetWidth(2)
+    E.markLine, E.markBox = line, box
+  end
+  line:Hide(); box:Hide()
+  local row = E.rowUnder()
+  if not row then return end   -- 2026-12-17: off every row it stands alone, so it no longer dims there
+  -- BUILD SLOTS: a yellow box round the slot it would land on, empty or an icon it would take the place of (D)
+  local _, f = E.slotUnder(row)
+  if not f then return end
+  box:SetFrameLevel(hud:GetFrameLevel() + 49); box:ClearAllPoints()   -- above the held icon (+48), centred over it
+  box:SetPoint("TOPLEFT", f, "TOPLEFT", -3, 3); box:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 3, -3)
+  box:Show()
+end
+
+-- A frame's edges in UIParent units
+function E.rectOf(f)
+  local l, r, b, t = f:GetLeft(), f:GetRight(), f:GetBottom(), f:GetTop()
+  if not (l and r and b and t) then return end
+  local k = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  return l * k, r * k, b * k, t * k
+end
+-- the boxes a dropped one can line up with: the HUD's (unless it is the one held), and each piece standing alone
+function E.others(skip)
+  local out = {}
+  if skip ~= "hud" and E.allGrip and E.allGrip:IsShown() then out[#out + 1] = E.allGrip end
+  if hud.tui then hud.tui.others(out, skip) end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua: its boxes line up too
+  for k, m in pairs(E.movers or {}) do
+    if k ~= skip and m:IsShown() and E.pieceFloat(k) then out[#out + 1] = m end
+  end
+  -- 2026-12-17: and each icon standing alone (skip: the icon held), so lone icons line up with each other
+  for _, list in ipairs({ slots, rowSlots }) do
+    for _, s in ipairs(list) do
+      if s ~= skip and s:IsShown() and s.def and hud.iconFloat(s.def) then out[#out + 1] = s end
+    end
+  end
+  return out
+end
+-- G: snapping on the drop, Blizzard's magnetism (EditModeUtil): within 8 px of the screen's centre lines (its middle or
+-- an edge) or edges, or of another box's edges (side by side, or lined up), the box lines up with it. Returns the move,
+-- HUD units, and the lines it met (UIParent units, nil where none), for the red guides.
+-- With the grid shown, its lines too, where nothing else is in reach: a neighbour comes first, so two bars still rest edge to
+-- edge with a grid line between them.
+function E.magnet(box, skip)
+  if not E.snapOn() or not box then return 0, 0 end
+  local l, r, b, t = E.rectOf(box)
+  if not l then return 0, 0 end
+  local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+  local xs, ys = { { W / 2, true }, { 0 }, { W } }, { { H / 2, true }, { 0 }, { H } }
+  for _, o in ipairs(E.others(skip)) do
+    local ol, orr, ob, ot = E.rectOf(o)
+    if ol then xs[#xs + 1] = { ol }; xs[#xs + 1] = { orr }; ys[#ys + 1] = { ob }; ys[#ys + 1] = { ot } end
+  end
+  local G = E.gridOn() and E.gridSize()
+  local function near(lines, a, z, c)
+    local best, shift, at
+    for _, L in ipairs(lines) do
+      for _, v in ipairs(L[2] and { a, z, (a + z) / 2 } or { a, z }) do
+        local d = L[1] - v
+        if math.abs(d) <= 8 and (not best or math.abs(d) < best) then best, shift, at = math.abs(d), d, L[1] end
+      end
+    end
+    if G and not at then
+      for _, v in ipairs({ a, z, (a + z) / 2 }) do
+        local line = c + math.floor((v - c) / G + 0.5) * G
+        local d = line - v
+        if math.abs(d) <= 8 and (not best or math.abs(d) < best) then best, shift, at = math.abs(d), d, line end
+      end
+    end
+    return shift or 0, at
+  end
+  local sx, ax = near(xs, l, r, W / 2)
+  local sy, ay = near(ys, b, t, H / 2)
+  local k = UIParent:GetEffectiveScale() / hud:GetEffectiveScale()
+  return sx * k, sy * k, ax, ay
+end
+
+-- G: the guides while a box is held. Over the stack (a piece): a red line where it would go in. Anywhere else: Blizzard's
+-- red lines across the screen where it would snap.
+function E.guide(key)
+  local box = key == "hud" and E.allGrip or E.movers[key]
+  local inside = key ~= "hud" and E.inContainer(E.cursor())
+  E.sockLine(inside and key or nil)
+  local ax, ay
+  if not inside then local _, _, x, y = E.magnet(box, key); ax, ay = x, y end
+  E.lines(ax, ay)
+end
+function E.lines(ax, ay)
+  local g = E.guideF
+  if not g then
+    if not (ax or ay) then return end
+    g = CreateFrame("Frame", nil, UIParent)
+    g:SetAllPoints(UIParent); g:SetFrameStrata("FULLSCREEN_DIALOG")
+    g.v = g:CreateTexture(nil, "OVERLAY"); g.v:SetColorTexture(1, 0.15, 0.1, 0.9)
+    g.h = g:CreateTexture(nil, "OVERLAY"); g.h:SetColorTexture(1, 0.15, 0.1, 0.9)
+    E.guideF = g
+  end
+  g.v:ClearAllPoints(); g.h:ClearAllPoints()
+  if ax then g.v:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", ax - 1, 0); g.v:SetSize(2, UIParent:GetHeight()); g.v:Show() else g.v:Hide() end
+  if ay then g.h:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 0, ay - 1); g.h:SetSize(UIParent:GetWidth(), 2); g.h:Show() else g.h:Hide() end
+  g:SetShown((ax or ay) and true or false)
+end
+-- the stack drop's line: between the two pieces it would go between, as they stand now
+function E.sockLine(piece)
+  local f = E.sockF
+  if not piece then if f then f:Hide() end; return end
+  if not f then
+    f = CreateFrame("Frame", nil, hud)
+    f.t = f:CreateTexture(nil, "OVERLAY"); f.t:SetAllPoints(); f.t:SetColorTexture(1, 0.15, 0.1, 1)
+    E.sockF = f
+  end
+  local o = {}
+  for _, p in ipairs(E.stack()) do if p ~= piece then o[#o + 1] = p end end
+  local i = E.socketAt(piece, E.heldMid(piece))
+  local tops, h = E.tops(E.stack())
+  local y
+  if #o == 0 then y = -16
+  elseif i <= 1 then y = tops[o[1]] + 2
+  elseif i > #o then y = tops[o[#o]] - h[o[#o]] - 2
+  else y = ((tops[o[i - 1]] - h[o[i - 1]]) + tops[o[i]]) / 2 end
+  local l, r = E.box()
+  local bx, by = hud.layoutOff("bars")
+  f:SetFrameLevel(hud:GetFrameLevel() + 47)
+  f:ClearAllPoints()
+  f:SetPoint("LEFT", hud, "TOP", l - bx, y - by)
+  f:SetSize(r - l, 2)
+  f:Show()
+end
+function E.hideGuides()
+  E.lines(nil, nil); E.sockLine(nil)
+  E.paintTrash(false, false)
+  if E.hole then E.hole:Hide() end
+  if E.markLine then E.markLine:Hide(); E.markBox:Hide() end
+end
+
+-- The HUD's box, over the whole stack. A press and drag moves the HUD; a click selects it. Works locked or not; the
+-- lock is for play.
 function E.grip()
   if E.allGrip then return E.allGrip end
   local g = CreateFrame("Frame", nil, hud)
   g:SetFrameLevel(hud:GetFrameLevel() + 38)
-  g.fill = g:CreateTexture(nil, "BACKGROUND"); g.fill:SetAllPoints()
-  g.text = g:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  LOC.fix(g.text, "Move all")
-  function g.paint(held)
-    if held then g.fill:SetColorTexture(1, 0.82, 0, 0.22) else g.fill:SetColorTexture(0.2, 0.75, 0.3, 0.22) end
-  end
-  g.paint(false)
-  -- The container drags itself rather than through StartMoving: each frame it moves the HUD's spot and lays the
-  -- HUD out again, so unsocketed parts (which belong to the screen) stay put, the bars among them, though the
-  -- frame is theirs. Let go: the spot snaps to the grid (or to whole pixels with Snap off).
+  g.key = "hud"
+  g.label = g:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  g.label:Hide()
+  E.paintBox(g, false)
+  -- The HUD drags itself rather than through StartMoving: each frame it moves the HUD's spot and lays the HUD out
+  -- again, so pieces standing alone (they belong to the screen) stay put, the bars among them, though the frame is
+  -- theirs. Let go: snapped (E.magnet), else on whole units.
   g:EnableMouse(true)
+  g:SetScript("OnEnter", function(self) E.hover(self, true) end)
+  g:SetScript("OnLeave", function(self) E.hover(self, false) end)
+  g:SetScript("OnReceiveDrag", function() E.takeCursor() end)   -- D: a spell from the spellbook
   g:SetScript("OnMouseDown", function(self, btn)
-    if btn ~= "LeftButton" then return end
+    if btn ~= "LeftButton" or E.takeCursor() then return end
     local x, y = GetCursorPosition()
     local px, py = hud.spot()
     self.from = { x, y, px, py }
-    self.paint(true)
+    self.moved = nil
+    if GameTooltip then GameTooltip:Hide() end
     self:SetScript("OnUpdate", function()
       local cx, cy = GetCursorPosition()
       local s, f = hud:GetEffectiveScale(), self.from
+      if not self.moved and (math.abs(cx - f[1]) + math.abs(cy - f[2])) / s <= 4 then return end
+      self.moved = true
       E.setSpot(f[3] + (cx - f[1]) / s, f[4] + (cy - f[2]) / s)
       hud.applyLayout()
+      E.guide("hud")
     end)
   end)
   g:SetScript("OnMouseUp", function(self)
     if not self.from then return end
     self:SetScript("OnUpdate", nil)
-    self.from = nil
-    self.paint(false)
+    local moved = self.moved
+    self.from, self.moved = nil, nil
+    E.hideGuides()
+    if not moved then E.select("hud"); return end
     local px, py = hud.spot()
-    E.setSpot(E.snap(px), E.snap(py))
+    local dx, dy, ax, ay = E.magnet(self, "hud")
+    E.setSpot(ax and math.floor(px + dx + 0.5) or E.snap(px), ay and math.floor(py + dy + 0.5) or E.snap(py))
     hud.applyLayout(); E.drawGrid()
   end)
   E.allGrip = g
   return g
 end
 
--- Draws edit mode over the HUD: the container, a box per bar or row, the icons ready to be pulled.
+-- Draws Edit mode over the HUD for the selection: the HUD's box, a box per part (with something selected, or a part
+-- standing alone), the icons in reach.
 function E.fit()
   if not E.on then return end
-  local M = E.movers
+  local M, sel = E.movers, E.sel
+  if sel == "cons" then sel = nil end   -- the bag selected: the HUD is its one box
   -- 2.4.6: round the bars that show (any can be hidden); all hidden, the box keeps the power bar's place
   local shown = {}
   for _, b in ipairs({ hpBar, bar, comboBar, manaBar, hud.energyBar }) do if b:IsShown() then shown[#shown + 1] = b end end
   local first, low = shown[1] or bar, shown[#shown] or bar
   M.bars:ClearAllPoints()
   M.bars:SetPoint("TOPLEFT", first, "TOPLEFT", -4, 4); M.bars:SetPoint("BOTTOMRIGHT", low, "BOTTOMRIGHT", 4, -4)
-  M.bars:Show()
-  -- A row's box covers its socketed icons, never the one being pulled (his catch, 2026-10-10: anchored to it, the
-  -- box stretched after the cursor, so every drop landed back in the row). Empty, the row keeps a box of its own, one
-  -- icon wide, where its icons would be, so icons can be dropped back in (his: "bar has no identity of its own").
+  -- A row's box covers its icons, never the one being pulled (his catch, 2026-10-10: anchored to it, the box stretched
+  -- after the cursor, so every drop landed back in the row). Empty, the row keeps a box of its own, one icon wide, where
+  -- its icons would be, so icons can be dropped back in (his: "bar has no identity of its own").
+  -- BUILD SLOTS: a row's box covers all its slots, empty ones too, so it never changes size while icons are dragged
   local function row(m, list, n, piece)
     m:ClearAllPoints()
-    local first, last
+    local a, z
     for i = 1, n do
       local s = list[i]
-      if s ~= E.dragIcon and not hud.iconFloat(s.def) then first = first or s; last = s end
+      if s ~= E.dragIcon and not hud.iconFloat(s.def) then a = a or s; z = s end
     end
-    if first then
-      m:SetPoint("TOPLEFT", first, "TOPLEFT", -6, 6); m:SetPoint("BOTTOMRIGHT", last, "BOTTOMRIGHT", 6, -16)
+    if list.count and list.count > 0 and list.rowW then
+      m:SetPoint("TOPLEFT", hud, "TOP", list.rowX0 - 6, list.rowY0 + 6)
+      m:SetSize(list.rowW + 12, (list.rowSize or ICON) + 22)
+    elseif a then
+      m:SetPoint("TOPLEFT", a, "TOPLEFT", -6, 6); m:SetPoint("BOTTOMRIGHT", z, "BOTTOMRIGHT", 6, -16)
     else
       local ox, oy = hud.layoutRel(piece)
       local sz = list.rowSize or ICON
       m:SetPoint("TOPLEFT", hud, "TOP", ox - sz / 2 - 6, (list.rowY or -58) + oy + 6)
       m:SetSize(sz + 12, sz + 22)
     end
-    m:Show()
   end
   row(M.top, slots, #activeSlots, "top")
   row(M.bottom, rowSlots, #activeRow, "bottom")
   M.warn:ClearAllPoints()
   M.warn:SetPoint("BOTTOM", warnText, "BOTTOM", 0, -3); M.warn:SetSize(170, 20)
-  M.warn:Show()
-  -- the container is the HUD's own spot, so it stays put when the bars (which carry the frame) change sockets
+  -- each part's box: shown with something selected, or while it stands alone; yellow while selected or held
+  local held = E.drag and E.drag.piece
+  for _, p in ipairs(E.PIECES) do
+    local m = M[p[1]]
+    if m then
+      local k = p[1]
+      local on = sel ~= nil or E.pieceFloat(k) ~= nil or held == k or (E.ROWS[k] and E.taking())   -- D: something to drop
+      m:SetShown(on)
+      if on then
+        E.paintBox(m, sel == k or held == k, sel == k and E.ROWS[k])
+        E.labelBox(m)
+      end
+    end
+  end
+  -- the HUD's box is its own spot, so it stays put when the bars (which carry the frame) change sockets
   local g = E.grip()
   local bx, by = hud.layoutOff("bars")
   local l, r, top, bottom = E.box()
-  local half = hud:GetWidth() / 2
   g:ClearAllPoints()
   g:SetPoint("TOPLEFT", hud, "TOP", l - bx, top - by)
   g:SetPoint("BOTTOMRIGHT", hud, "TOP", r - bx, bottom - by)
-  g.text:ClearAllPoints()
-  g.text:SetPoint("BOTTOMRIGHT", g, "TOPRIGHT", 0, 2); g.text:SetTextColor(0.3, 0.9, 0.4)
+  E.paintBox(g, sel == "hud", sel ~= nil)
+  E.labelBox(g)
   g:Show()
+  -- the icons in reach: every row's once anything is selected (2026-12-18 [B], his: "clicking the action bars shouldnt
+  -- be necessary to move their icons. to reset that bar or pull its settings up absolutely"), and any standing alone;
+  -- with nothing selected they are under the HUD's one box ("the initial clicking the container is fine")
   for _, list in ipairs({ slots, rowSlots }) do
     for _, s in ipairs(list) do
       E.hookIcon(s)
       s.baseLevel = s.baseLevel or s:GetFrameLevel()
-      s:SetFrameLevel(hud:GetFrameLevel() + 45)   -- above the boxes, so a click or Shift + drag reaches the icon
-      s:EnableMouse(true)
+      local live = s.def and (sel ~= nil or hud.iconFloat(s.def)) and true or false
+      s:SetFrameLevel(live and hud:GetFrameLevel() + 45 or s.baseLevel)
+      s:EnableMouse(live)
     end
   end
-  if E.tool then
-    E.tool.hint:SetText(T("Drag green: the HUD. Drag blue: a bar. Shift + drag: an icon. Drop outside to unsocket; click hides."))
-    E.tool.hint:SetWidth(500)
-  end
+  if E.dragIcon then E.dragIcon:SetFrameLevel(hud:GetFrameLevel() + 48) end
+  if hud.cons then hud.cons.fit() end
+  if hud.tui then hud.tui.fit() end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+  E.paintHint()
 end
 
 ---------------------------------------------------------------------------------------------
--- Hidden icons, per form. In play a hidden icon drops out of its row and the row closes up.
--- While editing it stays, greyed, so a click brings it back.
+-- Hidden icons, per form. A hidden icon drops out of its row and the row closes up (G: in
+-- Edit mode too; it waits in the Add icons list, under "Taken off").
 ---------------------------------------------------------------------------------------------
 function E.isHidden(def)
   local H = E.mine("hidden")
-  return def and H and H[hud.iconKey(def)] or false
+  local v = H and H[hud.iconKey(def)]
+  if v == nil then return def.off or false end   -- 0.3.8: off = starts hidden; its saved false means shown
+  return v
+end
+-- 2026-12-17 [B], his: "yes right click to make it invisible out of edit. make a trash can for the icons if someone
+-- just wants it removed from edit (it can be brought back with the add spells window or reset if it was stock)".
+-- Two states: hidden (E.isHidden, db.hidden) is taken off, out of Edit too, back from the Add icons list or a Reset
+-- (the trash can, E.takeOff); a ghost (db.ghost[form][icon] = true) is only invisible out of Edit: in Edit it stays
+-- in its slot, greyed, and a right-click shows it again.
+function E.isGhost(def)
+  local G = def and E.mine("ghost")
+  return G and G[hud.iconKey(def)] and true or false
+end
+function E.setGhost(key, v)
+  local G = E.mine("ghost", true)
+  G[key] = v and true or nil
+  E.tidy("ghost")
+  currentMode = nil; update(); hud.applyLayout()
+end
+-- 0.3.8: whether the icon of this name starts hidden in the form being edited
+function E.offByDefault(name)
+  local mode = MODES[hud.layoutForm()]
+  if not mode then return false end
+  for _, list in ipairs({ mode.slots, mode.long or {} }) do
+    for _, d in ipairs(list) do if hud.iconKey(d) == name then return d.off or false end end
+  end
+  for _, e in ipairs(hud.added(hud.layoutForm())) do   -- 0.3.17: an added icon keeps its start
+    if hud.iconKey(e.def) == name then return e.def.off or false end
+  end
+  return false
 end
 
 -- Greyed while hidden: the Test's drawing, then dimmed. (hud.showTest is looked up per call.)
 E.showTest = hud.showTest
 hud.showTest = function(s, def, i)
   local r = E.showTest(s, def, i)
-  if E.on and (E.isHidden(def) or E.pieceHidden(s.row)) then
+  if E.on and (E.isHidden(def) or E.isGhost(def) or E.pieceHidden(s.row)) then
     s.icon:SetDesaturated(true); s:SetAlpha(0.35); s.cd:Clear(); glow(s)
   end
   return r
@@ -4380,46 +5760,11 @@ function E.toggleHide(name)
   H[name] = not H[name] or nil
   E.tidy("hidden")
   currentMode = nil; update(); E.fit()
+  if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
 end
 
--- Each box shows whether its piece is hidden, its Hide box ticked to match.
-function E.paintHidden()
-  for _, p in ipairs(E.PIECES) do
-    local m = E.movers and E.movers[p[1]]
-    if m then
-      local h = E.pieceHidden(p[1])
-      m.hide:SetChecked(h)
-      m.name:SetText(h and T("%s (hidden)"):format(T(p[2])) or T(p[2]))
-    end
-  end
-  local bm = E.movers and E.movers.bars
-  if bm and bm.subs then
-    local f = hud.layoutForm()
-    local mode = MODES[f]
-    -- which this form has: combo in cat; a mana bar under the form's own in cat and bear; art in Wildshape
-    local has = { health = true, power = true, combo = mode and mode.combo, mana = f == "cat" or f == "bear",
-                  art = db.theme == "wildshape" }
-    -- the form's own bar by its name (his: "cat should have energy. bear has rage. the other forms are just mana and
-    -- health"); the key stays "power", so saved layouts and share codes are unchanged
-    bm.hidePower.label:SetText(T(({ cat = "Energy", bear = "Rage" })[f] or "Mana"))
-    bm.showLabel:ClearAllPoints()
-    bm.showLabel:SetPoint("TOPLEFT", bm.hide, "BOTTOMLEFT", 4, -2)
-    local prev
-    for _, c in ipairs(bm.subs) do
-      local on = has[c.key] and true or false
-      c:SetShown(on)
-      if on then
-        c:ClearAllPoints()
-        if prev then c:SetPoint("LEFT", prev.label, "RIGHT", 6, -1) else c:SetPoint("LEFT", bm.showLabel, "RIGHT", 2, -1) end
-        c:SetChecked(not E.pieceHidden(c.key))
-        prev = c
-      end
-    end
-  end
-end
-
--- Faint grid lines while editing with Snap on, every other GRID step (the steps between are still snapped to),
--- centred on the screen; the two centre lines a little brighter.
+-- Faint grid lines while editing with Show grid on (G; before, with Snap on), a box every E.gridSize(), out from the
+-- screen's centre.
 function E.drawGrid()
   local g = E.gridFrame
   if not g then
@@ -4429,11 +5774,10 @@ function E.drawGrid()
     E.gridFrame = g
   end
   local w, h = UIParent:GetWidth(), UIParent:GetHeight()
-  local sc = db.scale or 1   -- the HUD frame is scaled; its offsets are in its own units
   -- fixed to the screen's centre, never the HUD: lines to line up against must not move (his catch, 2026-10-09:
   -- "a grid that moves is just a visual obstruction")
   local cx, cy = w / 2, h / 2
-  local G, n = E.GRID * 2 * sc, 0
+  local G, n = E.gridSize(), 0
   local function line(vertical, at, centre)
     n = n + 1
     local t = g.lines[n] or g:CreateTexture(nil, "BACKGROUND")
@@ -4447,24 +5791,24 @@ function E.drawGrid()
   for k = -math.floor(cx / G), math.floor((w - cx) / G) do line(true, cx + k * G, k == 0) end
   for k = -math.floor(cy / G), math.floor((h - cy) / G) do line(false, cy + k * G, k == 0) end
   for i = n + 1, #g.lines do g.lines[i]:Hide() end
-  g:SetShown(db.editSnap == true)
+  g:SetShown(E.gridOn())
 end
 
--- Icons while editing: Shift + press pulls the icon; a plain press is its row's (pull the row, or click to hide),
--- except an unsocketed icon's, which is the icon's own.
+-- G: an icon in reach (any row's once something is selected, or one standing alone: E.fit) is held on a press and
+-- dragged; with nothing selected they are under the HUD's box, which takes the press.
 function E.hookIcon(s)
   if s.editHooked then return end
   s.editHooked = true
   s:SetScript("OnMouseDown", function(self, btn)
-    if not E.on or not self.def or btn ~= "LeftButton" then return end
-    -- an unsocketed icon is its own (his catch: dragged again, it "moves the bar container not the icon")
-    if IsShiftKeyDown() or hud.iconFloat(self.def) then E.grabIcon(self)
-    else
-      E.grabPiece(self.row)
-      E.held.icon = self   -- a press that never pulls is a click on this icon
-    end
+    if not E.on or not self.def then return end
+    -- 2026-12-17 [B], his: "right click to make it invisible out of edit": a right-click hides it in play (it stays
+    -- here, greyed) or shows it again. The trash can takes one off (E.trash).
+    if btn == "RightButton" and not E.held then E.setGhost(hud.iconKey(self.def), not E.isGhost(self.def)); return end
+    if btn ~= "LeftButton" or E.takeCursor() then return end
+    E.grabIcon(self)
   end)
   s:SetScript("OnMouseUp", function() if E.on then E.release() end end)
+  s:SetScript("OnReceiveDrag", function() if E.on then E.takeCursor() end end)   -- D: a spell from the spellbook
 end
 
 -- Back to the default, this form only: stock sockets, stock rows, nothing hidden, and no container spot of its own,
@@ -4472,223 +5816,529 @@ end
 -- form is back Lock is usable again (his catch, 2026-10-10: moved the container, hit Reset, and Lock still greyed).
 -- The other forms keep theirs (his catch, 2026-10-10: the container "hearing outside calls").
 function E.reset()
-  for _, k in ipairs({ "sockets", "pieceHidden", "hidden", "added" }) do
+  E.carryEnd()   -- D: an icon held goes back with the rest
+  for _, k in ipairs({ "sockets", "pieceHidden", "hidden", "added", "ghost" }) do
     if db[k] then db[k][hud.layoutForm()] = nil; E.tidy(k) end
   end
   currentMode = nil; update(); hud.applyLayout()
   if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
 end
 
--- The bar at the top of the screen: the form being edited, its Show box, snap, copy, reset, done; the look below.
+-- G: the Edit mode window, Blizzard's manager made smaller: one box per spec (2.4.1, his: "1 click edits are very user
+-- friendly, a dropdown is two"), Show grid, Snap, a line saying what a press does now, Add icons..., Done. It saves as
+-- you go, as before (no Save or Revert all). Done and the X go back to the menu (2.4.1, his: "when i close edit it does
+-- not return to the dhud menu"); combat just closes it (E.watch). The rest of the old bar (Show in, Scale, the
+-- spacings, Nametags, Copy, Reset) is in the settings window, under the HUD or the part it belongs to.
 function E.bar()
   if E.tool then return E.tool end
-  local t = CreateFrame("Frame", "DevilHUDEditBar", UIParent, "BasicFrameTemplateWithInset")
-  t:SetSize(530, 348)   -- 2026-11-26: +52, the row spacings' second line; 2.4.0: +60 wide for the Show box; +152 tall for the Look section; 2.4.1: form row in, level row out; 2.4.7: +28, Add from other forms
-  t:SetPoint("TOP", UIParent, "TOP", 0, -90)
+  local t = CreateFrame("Frame", "DevilHUDEditBar", UIParent)
+  t:SetSize(420, 238)   -- 2026-12-22: Snap on its own line, 32 more. 2026-12-17: 190, and room for the trash can under a three-line hint
+  t:SetPoint("TOP", UIParent, "TOP", 0, -100)
   t:SetFrameStrata("DIALOG")
-  t.title = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  t.title:SetPoint("TOP", 0, -5)
+  t:EnableMouse(true)
+  t.border = CreateFrame("Frame", nil, t, "DialogBorderTranslucentTemplate")
+  t.border:SetAllPoints()
+  t.title = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  t.title:SetPoint("TOP", 0, -16)
   LOC.fix(t.title, "DevilHUD - Edit mode")
-  -- 2.4.1, his: Done and the X return to the menu ("when i close edit it does not return to the dhud menu"); combat
-  -- just closes it (E.watch)
   function E.toMenu()
     E.stop()
     if not (menu and menu:IsShown()) then SlashCmdList.DEVILHUD("") end
   end
-  if type(t.CloseButton) == "table" then t.CloseButton:SetScript("OnClick", function() E.toMenu() end) end
-  local function box(label, anchor, x, y, onClick)
+  t.CloseButton = CreateFrame("Button", nil, t, "UIPanelCloseButton")
+  t.CloseButton:SetPoint("TOPRIGHT", -4, -4)
+  t.CloseButton:SetScript("OnClick", function() E.toMenu() end)
+  local function box(label, x, y, anchor, onClick)
     local c = CreateFrame("CheckButton", nil, t, "UICheckButtonTemplate")
-    c:SetSize(24, 24)
-    c:SetPoint("LEFT", anchor, "RIGHT", x, y)
+    c:SetSize(28, 28)
+    if anchor then c:SetPoint("LEFT", anchor, "RIGHT", x, 0) else c:SetPoint("TOPLEFT", x, y) end
     c.label = c:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     c.label:SetPoint("LEFT", c, "RIGHT", 2, 0)
     LOC.fix(c.label, label)
-    c:SetScript("OnClick", function(self) onClick(self:GetChecked()) end)
+    c:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
     return c
   end
-  -- 2.4.0, his: "the show in form check boxes could be moved to edit on their respective drop downs, just a
-  -- show option". Ticked: this form shows the HUD (the menu's old "Show in" boxes, one form at a time).
-  -- 2.4.1, his: "1 click edits are very user friendly, a dropdown is two" - the Editing dropdown became one box
-  -- per form; a click loads that form's HUD to edit, and only the form being edited is ticked.
-  local function rowStart(y)
-    local a = CreateFrame("Frame", nil, t)
-    a:SetSize(1, 24); a:SetPoint("TOPLEFT", 10, y)
-    return a
-  end
+  -- a click loads that spec's HUD to edit; only the one being edited is ticked
   t.forms = {}
-  local prev, gap = rowStart(-36), 0
+  local prev
   for _, f in ipairs(E.FORMS) do
-    local c = box(f[2], prev, gap, 0, function() E.show(f[1]) end)
+    local c = box(f[2], prev and 18 or 24, -46, prev and prev.label, function() E.show(f[1]) end)
     t.forms[f[1]] = c
-    prev, gap = c.label, 16
+    prev = c
   end
-  t.shown = box("Show", rowStart(-64), 0, 0, function(v)
-    db.formShown = db.formShown or {}
-    db.formShown[E.form] = v and true or false
-    currentMode = nil; update()
-  end)
-  t.snap = box("Snap", t.shown.label, 12, 0, function(v) db.editSnap = v and true or false; E.drawGrid() end)
-  t.reset = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
-  -- 2.4.0: moved here from the menu's Layout tab (a layout tool belongs with the layout editor).
-  t.copyAll = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
-  t.copyAll:SetSize(130, 22); t.copyAll:SetPoint("LEFT", t.snap.label, "RIGHT", 14, 0); LOC.fix(t.copyAll, "Copy to all forms")
-  t.copyAll:SetScript("OnClick", function() E.copyAll() end)
-  t.reset:SetSize(70, 22); t.reset:SetPoint("LEFT", t.copyAll, "RIGHT", 6, 0); LOC.fix(t.reset, "Reset")
-  t.reset:SetScript("OnClick", function() E.reset() end)
-  t.done = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
-  t.done:SetSize(70, 22); t.done:SetPoint("LEFT", t.reset, "RIGHT", 6, 0); LOC.fix(t.done, "Done")
-  -- 2.4.1, his: "when you hit done on edit, it returns you to the dhud menu"
-  t.done:SetScript("OnClick", function() E.toMenu() end)
-  -- 2.4.7: the list of other forms' icons, for the form being edited (E.paintAdd)
-  t.add = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
-  t.add:SetSize(170, 22); t.add:SetPoint("TOPLEFT", 14, -92); LOC.fix(t.add, "Add from other forms")
-  t.add:SetScript("OnClick", function() E.toggleAdd() end)
-  -- 2.5.7 (2026-12-09 [B]), his: "a "Keybinds" button that directs you to the dhud keybinds page. it would live in
-  -- the edit screen and be greyed out with action bar mode disabled". A click closes Edit (the game's Settings panel
-  -- draws under this window, and the keys show on the icons only outside Edit) and opens Options > Keybindings at the
-  -- keys' own section (hud.openKeys). Greyed out until Action bar mode is on (E.keysState, from E.start).
-  t.keys = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
-  t.keys:SetSize(120, 22); t.keys:SetPoint("LEFT", t.add, "RIGHT", 6, 0); LOC.fix(t.keys, "Keybinds")
-  if t.keys.SetMotionScriptsWhileDisabled then t.keys:SetMotionScriptsWhileDisabled(true) end   -- its tooltip when grey
-  t.keys:SetScript("OnClick", function()
-    E.stop()
-    if not hud.openKeys() then say(T("Set keys in %s."):format(hud.keysPath())) end   -- a client without the page call
-  end)
-  t.keys:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-    if self:IsEnabled() then
-      GameTooltip:SetText(T("Opens %s, where you give each icon a key."):format(hud.keysPath()), 1, 1, 1, 1, true)
-    else
-      GameTooltip:SetText(T("Keys work in Action bar mode: turn it on in the menu first."), 1, 1, 1, 1, true)
+  -- in place of the boxes while something every form or spec shares is selected (E.paintHint)
+  t.same = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  t.same:SetPoint("LEFT", t, "TOPLEFT", 28, -60)
+  LOC.fix(t.same, "Same in every form")
+  t.same:Hide()
+  t.grid = box("Show grid", 24, -78, nil, function(v) db.editGrid = v; E.drawGrid(); t.gridSize:SetEnabled(v) end)
+  -- 2026-12-22 [A]: the grid's size beside it, Snap below, as on Blizzard's own window; greyed while the grid is off, as theirs
+  do
+    local s = CreateFrame("Frame", nil, t, "MinimalSliderWithSteppersTemplate")
+    s:SetSize(190, 20); s:SetPoint("LEFT", t.grid.label, "RIGHT", 14, 0)
+    local M, lo, hi, step = MinimalSliderWithSteppersMixin, E.GRID_LO, E.GRID_HI, E.GRID_STEP
+    local function whole(v) return math.max(lo, math.min(hi, math.floor(v / step + 0.5) * step)) end
+    local fm = M and M.Label and CreateMinimalSliderFormatter
+      and { [M.Label.Right] = CreateMinimalSliderFormatter(M.Label.Right, function(v) return ("%d"):format(whole(v)) end) }
+    s:Init(E.gridSize(), lo, hi, (hi - lo) / step, fm)
+    if M and M.Event then
+      s:RegisterCallback(M.Event.OnValueChanged, function(_, v)
+        v = whole(v)
+        if not E.painting and v ~= E.gridSize() then E.setGridSize(v) end
+      end, s)
     end
-    GameTooltip:Show()
-  end)
-  t.keys:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-  -- 2.4.0, his: "couldnt we just put layout in general and look in edit". The menu's Look tab, here: every
-  -- tracker is lit while editing, so a look change shows on a full HUD. It applies to all forms, not the one
-  -- being edited, hence the heading.
-  local hd = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  hd:SetPoint("TOPLEFT", 16, -126); LOC.fix(hd, "Look (all forms)")
-  local function dd(text, x, w, list, get, set)
-    local lb = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    lb:SetPoint("TOPLEFT", x, -154); LOC.fix(lb, text)
-    local d = CreateFrame("DropdownButton", nil, t, "WowStyle1DropdownTemplate")
-    d:SetWidth(w)
-    d:SetPoint("LEFT", lb, "RIGHT", 8, 0)
-    d:SetupMenu(function(_, root)
-      for _, c in ipairs(list) do
-        root:CreateRadio(T(c[2]), function(v) return get() == v end, function(v) set(v); refreshMenu() end, c[1])
-      end
-    end)
-    d.label = lb
-    return d
+    t.gridSize = s
   end
-  -- 2.4.1, his: "theme moves to the menu from edit. themes dont change position of anything" - Theme is on the
-  -- main menu now; Caster art stays here.
-  t.casterArt = dd("Caster art", 16, 150, { { "auto", "Auto (race)" }, { "nightelf", "Night Elf" }, { "tauren", "Tauren" },
-    { "skyborne", "Skyborne" }, { "balance", "Balance" }, { "resto", "Resto" } },
-    function() return db.casterArt or "auto" end, function(v) db.casterArt = v; wsKey = false; update() end)
-  local function sl(x, lo, hi, step, cmd, fmt, cap, line)
-    local ly = (line or 0) * 52   -- 2026-11-26: a second line of sliders, the row spacings
-    local c = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    c:SetPoint("TOPLEFT", x, -188 - ly)
-    local s = CreateFrame("Slider", nil, t, "UISliderTemplateWithLabels")
-    s:SetPoint("TOPLEFT", x + 2, -206 - ly)
-    s:SetSize(230, 16)
-    s:SetMinMaxValues(lo, hi)
-    s:SetValueStep(step)
-    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
-    if type(s.Text) == "table" then s.Text:SetText("") end
-    if type(s.Low) == "table" then s.Low:SetText(fmt:format(lo)) end
-    if type(s.High) == "table" then s.High:SetText(fmt:format(hi)) end
-    s.cap, s.capFmt = c, cap
-    s:SetScript("OnValueChanged", function(_, value, userInput)
-      if not userInput then return end
-      quietly(cmd .. " " .. math.floor(value / step + 0.5) * step)
-    end)
-    return s
+  t.snap = box("Snap", 24, -110, nil, function(v) db.editSnap = v end)
+  -- 2026-12-24 [A]: Set keys... on a line of its own under Snap (src\setups.lua), in the place of "Use my action bar keys".
+  -- The window grows 32.
+  local kb = hud.setups and 32 or 0
+  if kb > 0 then
+    t:SetHeight(238 + kb)
+    E.tool = t
+    hud.setups.editRow(t, -144)
   end
-  t.scale = sl(16, 0.5, 2.5, 0.05, "scale", "%.2f", "Scale: %.2f")
-  -- 2026-11-26 [B]: one slider per icon row (his pick), in the rows' order down the HUD, where Icon spacing was
-  t.gapTop = sl(280, -10, 16, 1, "gap top", "%d", "Top row spacing: %d")
-  t.gapBottom = sl(16, -10, 16, 1, "gap bottom", "%d", "Bottom row spacing: %d", 1)
-  -- 2026-11-30 [B]: vertical spacing, beside the bottom row's: 100% is today's layout, 0% the tightest; the caption
-  -- carries the number, so no end labels (as Class HUD's, where it sits over the hint line)
-  t.squeeze = sl(280, 0, 100, 5, "vertical", "%d%%", "Vertical spacing: %d%%", 1)
-  if type(t.squeeze.Low) == "table" then t.squeeze.Low:SetText("") end
-  if type(t.squeeze.High) == "table" then t.squeeze.High:SetText("") end
-  t.nametags = CreateFrame("CheckButton", nil, t, "UICheckButtonTemplate")
-  t.nametags:SetSize(24, 24)
-  t.nametags:SetPoint("TOPLEFT", 12, -292)
-  t.nametags.label = t.nametags:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  t.nametags.label:SetPoint("LEFT", t.nametags, "RIGHT", 2, 0)
-  LOC.fix(t.nametags.label, "Nametags")
-  t.nametags:SetScript("OnClick", function(self) quietly("nametags " .. (self:GetChecked() and "on" or "off")) end)
-  -- 2.4.0, his: "a font dropdown with 7-10 px variable put it on the same row as the nametags check. it and
-  -- "nametags" become gray when nametags is unchecked".
-  t.nameSizeLabel = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  t.nameSizeLabel:SetPoint("LEFT", t.nametags.label, "RIGHT", 24, 0); LOC.fix(t.nameSizeLabel, "Size")
-  t.nameSize = CreateFrame("DropdownButton", nil, t, "WowStyle1DropdownTemplate")
-  t.nameSize:SetWidth(80)
-  t.nameSize:SetPoint("LEFT", t.nameSizeLabel, "RIGHT", 8, 0)
-  t.nameSize:SetupMenu(function(_, root)
-    for px = 7, 10 do
-      root:CreateRadio(px .. " px", function(v) return hud.nameSize() == v end, function(v) quietly("namesize " .. v) end, px)
-    end
-  end)
-
   t.hint = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  t.hint:SetPoint("BOTTOM", 0, 12)
+  t.hint:SetPoint("TOPLEFT", 28, -146 - kb)
+  t.hint:SetWidth(364)
+  t.hint:SetJustifyH("LEFT")
+  t.add = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
+  t.add:SetSize(150, 26); t.add:SetPoint("BOTTOMLEFT", 20, 16); LOC.fix(t.add, "Add icons...")
+  t.add:SetScript("OnClick", function() E.toggleAdd() end)
+  t.done = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
+  t.done:SetSize(150, 26); t.done:SetPoint("BOTTOMRIGHT", -20, 16); LOC.fix(t.done, "Done")
+  t.done:SetScript("OnClick", function() E.toMenu() end)
+  E.trashCan(t)
+  t:SetScript("OnUpdate", function() E.watchCursor() end)   -- D: a spell picked up from the spellbook
   E.tool = t
   return t
 end
 
--- Edit a form: update() treats it as the current form and keeps the Test lighting on.
+-- 2026-12-17 [B], his: "make a trash can for the icons if someone just wants it removed from edit (it can be brought
+-- back with the add spells window or reset if it was stock)". Between Add icons... and Done: let a held icon go on it
+-- and it is taken off (E.takeOff). Drawn from plain shapes, no game art: a handle, a lid, a body with three ribs. Grey;
+-- yellow while an icon is held (somewhere to drop it); red with the icon over it.
+function E.trashCan(t)
+  local tr = CreateFrame("Frame", nil, t)
+  tr:SetSize(40, 38); tr:SetPoint("BOTTOM", 0, 12)
+  tr.bg = tr:CreateTexture(nil, "BACKGROUND"); tr.bg:SetAllPoints(); tr.bg:SetColorTexture(0.05, 0.05, 0.07, 0.6)
+  tr.parts = {}
+  local function bit(x, y, w, h)
+    local q = tr:CreateTexture(nil, "ARTWORK")
+    q:SetPoint("TOPLEFT", tr, "TOPLEFT", x, -y); q:SetSize(w, h)
+    tr.parts[#tr.parts + 1] = q
+  end
+  bit(16, 4, 8, 2); bit(16, 5, 2, 3); bit(22, 5, 2, 3)   -- the handle
+  bit(8, 8, 24, 3)                                         -- the lid
+  bit(10, 13, 2, 21); bit(28, 13, 2, 21); bit(10, 32, 20, 2)   -- the body
+  bit(14, 16, 2, 14); bit(19, 16, 2, 14); bit(24, 16, 2, 14)   -- its ribs
+  tr:EnableMouse(true)
+  tr:SetScript("OnEnter", function(self)
+    if not GameTooltip or E.dragIcon then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(T("Drop an icon here to take it off the HUD."), 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  tr:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  E.trash = tr
+  E.paintTrash(false, false)
+end
+function E.paintTrash(held, over)
+  local tr = E.trash
+  if not tr then return end
+  local r, g, b = 0.7, 0.7, 0.74
+  if over then r, g, b = 1, 0.25, 0.2 elseif held then r, g, b = 1, 0.82, 0 end
+  for _, q in ipairs(tr.parts) do q:SetColorTexture(r, g, b, 1) end
+end
+-- the cursor over the trash can (a held icon doesn't let the mouse reach it, so by its edges, as E.rowUnder)
+function E.overTrash()
+  local tr = E.trash
+  if not (tr and tr:IsVisible()) then return false end
+  local x, y = GetCursorPosition()
+  local s = tr:GetEffectiveScale()
+  local l, r, b, t = tr:GetLeft(), tr:GetRight(), tr:GetBottom(), tr:GetTop()
+  return (l and x / s >= l and x / s <= r and y / s >= b and y / s <= t) and true or false
+end
+
+-- what a press does now, for the selection
+function E.paintHint()
+  local t, s = E.tool, E.sel
+  if not t then return end
+  -- 2026-12-22 [A], his: "I dont think its a good idea to have such disection to customization where there could be 5 bar
+  -- placements for the xp and rep for caster resto bear cat etc.", "less clicks to edit/set up is better", and "yes thats
+  -- perfect" to this: a bar or a game frame (one place for all) selected, the form boxes go, so it doesn't read as only this form's
+  local shared = s == "cons" or hud.tui and hud.tui.owns(s) and true or false   -- (the consumables: by talents, not form)
+  for _, c in pairs(t.forms) do c:SetShown(not shared) end
+  t.same:SetShown(shared)
+  t.hint:SetText(T(E.carry and E.carry.mode == "click" and "Click a slot to put the held icon there, or anywhere else to place it on its own. The trash can takes it off."
+    or s == nil and "Click the HUD to edit it. Drag it to move it."
+    or s == "cons" and "Drag an item onto it, or click an icon to replace it or take it out. Drag its title to move it."
+    or hud.tui and hud.tui.owns(s) and "Drag it to move it."
+    or s == "hud" and "Click a part to edit it. Drag an icon onto a slot, or a part out of the HUD to place it on its own."
+    or E.ROWS[s] and "Drag an icon onto a slot, or anywhere else to place it on its own. Right-click hides it outside Edit mode. The trash can takes it off; Add icons... brings it back."
+    or "Drag it to move it: onto the HUD to stack it, anywhere else to place it on its own."))
+end
+
+-- G: the settings window, Blizzard's (EditModeSystemSettingsDialog): one, retitled for the selection, at a fixed spot
+-- on the right (BOTTOMRIGHT -30, 210: Blizzard's own, 250 in, would sit on the HUD on a 1366 wide screen), draggable,
+-- its place kept (db.editSetAt). Escape or its X lets the selection go.
+function E.settings()
+  local d = E.setFrame
+  if d then return d end
+  d = CreateFrame("Frame", "DevilHUDEditSettings", UIParent)
+  d:SetSize(380, 200)
+  d:SetFrameStrata("DIALOG")
+  d:SetClampedToScreen(true)
+  d:EnableMouse(true)
+  d:SetMovable(true)
+  d:RegisterForDrag("LeftButton")
+  d:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  d:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local r, b = self:GetRight(), self:GetBottom()
+    if r and b then db.editSetAt = { math.floor(r - UIParent:GetRight() + 0.5), math.floor(b + 0.5) } end
+    E.placeSettings()
+  end)
+  d:SetScript("OnHide", function() if E.on and E.sel ~= nil and not E.quiet then E.select(nil) end end)
+  d.border = CreateFrame("Frame", nil, d, "DialogBorderTranslucentTemplate")
+  d.border:SetAllPoints()
+  d.close = CreateFrame("Button", nil, d, "UIPanelCloseButton")
+  d.close:SetPoint("TOPRIGHT", -4, -4)
+  d.title = d:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  d.title:SetPoint("TOP", 0, -16)
+  if UISpecialFrames then table.insert(UISpecialFrames, "DevilHUDEditSettings") end
+  local function check(label, onClick)
+    local c = CreateFrame("CheckButton", nil, d, "UICheckButtonTemplate")
+    c:SetSize(28, 28)
+    c.label = c:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    c.label:SetPoint("LEFT", c, "RIGHT", 2, 0)
+    if label then LOC.fix(c.label, label) end
+    c:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
+    return c
+  end
+  local function button(label, onClick)
+    local b = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
+    b:SetSize(300, 26)
+    if label then LOC.fix(b, label) end
+    b:SetScript("OnClick", onClick)
+    return b
+  end
+  -- a slider row, Blizzard's: its name, MinimalSliderWithSteppersTemplate, the value on its right. A value set from the
+  -- saved settings (r.set) never runs the command again (E.painting).
+  local function slideRow(label, lo, hi, step, fmt, onChange)
+    local r = CreateFrame("Frame", nil, d)
+    r:SetSize(340, 32)
+    r.label = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    r.label:SetPoint("LEFT", 0, 0); r.label:SetWidth(126); r.label:SetJustifyH("LEFT")
+    LOC.fix(r.label, label)
+    local s = CreateFrame("Frame", nil, r, "MinimalSliderWithSteppersTemplate")
+    s:SetSize(170, 20)
+    s:SetPoint("LEFT", r, "LEFT", 130, 0)
+    r.slider, r.lo, r.hi = s, lo, hi
+    local M = MinimalSliderWithSteppersMixin
+    local fm = M and M.Label and CreateMinimalSliderFormatter
+      and { [M.Label.Right] = CreateMinimalSliderFormatter(M.Label.Right, function(v) return fmt:format(math.floor(v / step + 0.5) * step) end) }
+    s:Init(lo, lo, hi, math.floor((hi - lo) / step + 0.5), fm)
+    function r.change(v)
+      v = math.max(lo, math.min(hi, math.floor(v / step + 0.5) * step))
+      r.value = v
+      if not E.painting then onChange(v) end
+    end
+    if M and M.Event then s:RegisterCallback(M.Event.OnValueChanged, function(_, v) r.change(v) end, r) end
+    function r.set(v)
+      E.painting = true
+      r.value = v
+      s:SetValue(v)
+      E.painting = false
+    end
+    function r.enable(on)
+      r.enabled = on and true or false
+      s:SetEnabled(r.enabled)
+      r.label:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
+    end
+    function r.range(a, b)   -- BUILD SLOTS: Slots runs to the selected row's own frames
+      if a == lo and b == hi then return end
+      lo, hi = a, b
+      r.lo, r.hi = a, b
+      E.painting = true
+      s:Init(a, a, b, math.floor((b - a) / step + 0.5), fm)
+      E.painting = false
+    end
+    return r
+  end
+  -- the HUD
+  d.show = check(nil, function(v) E.setShow(v) end)
+  d.scale = slideRow("Scale", 50, 250, 5, "%d%%", function(v) quietly(("scale %.2f"):format(v / 100)) end)
+  -- 2026-12-22 [A]: the menu's Opacity (db.opacity), here too: "size scaling, positioning, Opacity, hide/show"
+  d.opacity = slideRow("Opacity", 10, 100, 5, "%d%%", function(v) quietly("opacity " .. v) end)
+  d.vspace = slideRow("Vertical spacing", 0, 100, 5, "%d%%", function(v) quietly("vertical " .. v) end)
+  d.compact = check("Compact", function(v) quietly("compact " .. (v and "on" or "off")) end)
+  d.nametags = check("Nametags", function(v) quietly("nametags " .. (v and "on" or "off")) end)
+  -- 2.4.0, his: "a font dropdown with 7-10 px variable put it on the same row as the nametags check. it and "nametags"
+  -- become gray when nametags is unchecked"
+  d.sizeLabel = d:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  LOC.fix(d.sizeLabel, "Size")
+  d.nameSize = CreateFrame("DropdownButton", nil, d, "WowStyle1DropdownTemplate")
+  d.nameSize:SetWidth(90)
+  d.nameSize:SetupMenu(function(_, root)
+    for px = 7, 10 do
+      root:CreateRadio(px .. " px", function(v) return hud.nameSize() == v end, function(v) quietly("namesize " .. v) end, px)
+    end
+  end)
+  do
+    -- 2.4.1: Caster art, the Wildshape trim out of form (the race's, or a form's)
+    d.casterLabel = d:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    LOC.fix(d.casterLabel, "Caster art")
+    d.casterArt = CreateFrame("DropdownButton", nil, d, "WowStyle1DropdownTemplate")
+    d.casterArt:SetWidth(150)
+    d.casterArt:SetupMenu(function(_, root)
+      for _, c in ipairs({ { "auto", "Auto (race)" }, { "nightelf", "Night Elf" }, { "tauren", "Tauren" },
+          { "skyborne", "Skyborne" }, { "balance", "Balance" }, { "resto", "Resto" } }) do
+        root:CreateRadio(T(c[2]), function(v) return (db.casterArt or "auto") == v end,
+          function(v) db.casterArt = v; wsKey = false; update(); refreshMenu() end, c[1])
+      end
+    end)
+  end
+  d.copy = button("Copy to all forms", function() E.copyAll() end)
+  -- the bars: one box per bar this form has (2.4.6, his: "make each bar hideable", "switch these buttons to say show
+  -- and be checked")
+  d.bars, d.barBox = {}, {}
+  for _, b in ipairs({ { "health", "Health" }, { "power", "Power" }, { "combo", "Combo" }, { "mana", "Mana" }, { "art", "Art" } }) do
+    do   -- 2.4.6: the art too, "make the arts hideable for each form"
+      local c = check(b[2], function(v) E.hidePiece(b[1], not v) end)
+      c.key = b[1]
+      d.bars[#d.bars + 1] = c
+      d.barBox[b[1]] = c
+    end
+  end
+  -- a row (2026-11-26 [B]: each row's own icon spacing)
+  d.gap = slideRow("Icon spacing", -10, 16, 1, "%d", function(v) if E.ROWS[E.sel] then quietly("gap " .. E.sel .. " " .. v) end end)
+  -- BUILD SLOTS (2026-12-17 [B]): the row's number of slots, Blizzard's "# of Icons" (its range set per row)
+  d.slots = slideRow("Slots", 1, MAXSLOTS, 1, "%d", function(v) if E.ROWS[E.sel] then E.setSlots(E.sel, v) end end)
+  d.add = button("Add icons...", function() E.toggleAdd() end)
+  -- 2.5.7 (2026-12-09 [B]), his: "a "Keybinds" button that directs you to the dhud keybinds page". G: in a row's
+  -- settings. A click closes Edit (the game's Settings panel draws under these windows, and the keys show on the icons
+  -- only outside Edit) and opens Options > Keybindings at the keys' own section (hud.openKeys). Greyed out, with a
+  -- note, until Action bar mode is on (hud.barModeOn).
+  d.keys = button("Keybinds...", function()
+    E.stop()
+    if not hud.openKeys() then say(T("Set keys in %s."):format(hud.keysPath())) end   -- a client without the page call
+  end)
+  d.keys:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText(T("Opens %s, where you give each icon a key."):format(hud.keysPath()), 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  d.keys:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  d.keysNote = d:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  LOC.fix(d.keysNote, "Keybinds: turn on Action bar mode first.")
+  d.reset = button(nil, function()
+    if E.sel == "hud" then E.reset() elseif E.sel then E.resetPiece(E.sel) end
+  end)
+  if hud.cons then hud.cons.settings(d, slideRow, button) end
+  if hud.tui then hud.tui.settings(d, slideRow, button, check) end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+  E.setFrame = d
+  return d
+end
+function E.placeSettings()
+  local d, at = E.setFrame, db.editSetAt
+  if not d then return end
+  d:ClearAllPoints()
+  d:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", at and at[1] or -30, at and at[2] or 210)
+end
+
+-- the Show box: the HUD in this spec (the old bar's "Show in <spec>"), or a part
+function E.setShow(v)
+  local s = E.sel
+  if s == "cons" then hud.cons.show(v); return end
+  if hud.tui and hud.tui.owns(s) then hud.tui.show(s, v); return end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+  if s == "hud" then
+    db.formShown = db.formShown or {}
+    db.formShown[E.form] = v and true or false
+    currentMode = nil; update()
+  elseif s then
+    E.hidePiece(s, not v)
+  end
+end
+
+-- The settings window for the selection, its rows top to bottom, each following the saved settings.
+function E.paintSettings()
+  if hud.setups then hud.setups.paintRow() end   -- the Edit window's Set keys... line (refreshLook and E.show come through here)
+  local s = E.sel
+  if not E.on or s == nil then
+    if E.setFrame and E.setFrame:IsShown() then E.quiet = true; E.setFrame:Hide(); E.quiet = false end
+    return
+  end
+  local d = E.settings()
+  for _, c in pairs({ d.show, d.scale, d.opacity, d.vspace, d.compact, d.nametags, d.sizeLabel, d.nameSize, d.casterLabel,
+      d.casterArt, d.copy, d.gap, d.slots, d.add, d.keys, d.keysNote, d.reset }) do c:Hide() end
+  for _, c in ipairs(d.bars) do c:Hide() end
+  for _, c in ipairs(d.cons or {}) do c:Hide() end
+  for _, c in ipairs(d.tu or {}) do c:Hide() end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+  local y = -48
+  local function put(c, h, x)
+    c:ClearAllPoints(); c:SetPoint("TOPLEFT", d, "TOPLEFT", x or 20, y); c:Show()
+    y = y - h
+  end
+  local function putMid(c, h)
+    c:ClearAllPoints(); c:SetPoint("TOP", d, "TOP", 0, y); c:Show()
+    y = y - h
+  end
+  local formName = ""
+  for _, f in ipairs(E.FORMS) do if f[1] == E.form then formName = T(f[2]) end end
+  local cp = hud.compactOn()
+  d.title:SetText(E.nameOf(s))
+  if s == "hud" then
+    d.show.label:SetText(T("Show in %s"):format(formName))
+    d.show:SetChecked(not (db.formShown and db.formShown[E.form] == false))
+    put(d.show, 34)
+    put(d.scale, 34, 24); d.scale.set(math.floor((db.scale or 1) * 100 + 0.5))
+    put(d.opacity, 34, 24); d.opacity.set(math.floor((db.opacity or 1) * 100 + 0.5))
+    -- 2026-12-01: while Compact is on, its spacing and no names stand; these wait, greyed and unchanged
+    put(d.vspace, 34, 24); d.vspace.set(math.floor(hud.squeezeK() * 100 + 0.5)); d.vspace.enable(not cp)
+    put(d.compact, 32)
+    d.compact:SetChecked(cp)
+    d.compact:SetEnabled(not theme.wildshape)   -- 2026-12-02: not offered in Wildshape
+    d.compact.label:SetFontObject(theme.wildshape and "GameFontDisable" or "GameFontHighlight")
+    put(d.nametags, 34)
+    local on = db.nametags ~= false and not cp
+    d.nametags:SetChecked(on); d.nametags:SetEnabled(not cp)
+    d.nametags.label:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
+    d.sizeLabel:ClearAllPoints(); d.sizeLabel:SetPoint("LEFT", d.nametags.label, "RIGHT", 28, 0); d.sizeLabel:Show()
+    d.sizeLabel:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
+    d.nameSize:ClearAllPoints(); d.nameSize:SetPoint("LEFT", d.sizeLabel, "RIGHT", 8, 0); d.nameSize:Show()
+    if d.nameSize.GenerateMenu then d.nameSize:GenerateMenu() end
+    d.nameSize:SetEnabled(on)
+    if d.casterArt then   -- Class HUD 0.1.0 (DevilHUD): Caster art, live in the Wildshape theme only
+      local ws = db.theme == "wildshape"
+      put(d.casterLabel, 34, 24)
+      d.casterArt:ClearAllPoints(); d.casterArt:SetPoint("LEFT", d.casterLabel, "RIGHT", 8, 0); d.casterArt:Show()
+      if d.casterArt.GenerateMenu then d.casterArt:GenerateMenu() end
+      d.casterArt:SetEnabled(ws)
+      d.casterLabel:SetFontObject(ws and "GameFontHighlight" or "GameFontDisable")
+    end
+    y = y - 10
+    putMid(d.copy, 32)
+    d.reset:SetText(T("Reset %s to default"):format(formName))
+  else
+    if not (hud.tui and hud.tui.noShow and hud.tui.noShow(s)) then   -- UI Mode: a game frame with no Hide box has no Show box (2026-12-21 [B])
+      d.show.label:SetText(T("Show"))
+      d.show:SetChecked(not E.pieceHidden(s))
+      put(d.show, 34)
+    end
+    if s == "cons" then
+      hud.cons.paintSettings(d, put, putMid)
+    elseif hud.tui and hud.tui.owns(s) then   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+      hud.tui.paintSettings(d, put, putMid)
+    elseif s == "bars" then
+      -- which this form has: combo in cat; a mana bar under the form's own in cat and bear; art in Wildshape
+      local f = hud.layoutForm()
+      local mode = MODES[f]
+      local has = { health = true, power = true, combo = mode and mode.combo, mana = f == "cat" or f == "bear",
+                    art = db.theme == "wildshape" }
+      for _, c in ipairs(d.bars) do
+        if has[c.key] then
+          -- the form's own bar by its name (his: "cat should have energy. bear has rage. the other forms are just mana and
+          -- health"); the key stays "power", so saved layouts and share codes are unchanged
+          c.label:SetText(c.key == "power" and T(({ cat = "Energy", bear = "Rage" })[f] or "Mana") or c.label:GetText())
+          c:SetChecked(not E.pieceHidden(c.key))
+          put(c, 30, 44)
+        end
+      end
+    elseif E.ROWS[s] then
+      put(d.gap, 34, 24); d.gap.set(hud.rowGap(s)); d.gap.enable(not cp)   -- 2026-12-06: Compact holds the theme's
+      put(d.slots, 34, 24); d.slots.range(1, hud.cap(s)); d.slots.set(E.count and E.count[s] or 1)
+      y = y - 6
+      putMid(d.add, 32)
+      if hud.openKeys then   -- Action bar mode's keys (2.5.7)
+        putMid(d.keys, 26)
+        local ab = hud.barModeOn and hud.barModeOn()
+        d.keys:SetEnabled(ab and true or false)
+        if not ab then putMid(d.keysNote, 18) end
+        y = y - 6
+      end
+    end
+    d.reset:SetText(hud.tui and hud.tui.owns(s) and hud.tui.resetLabel or T("Reset to default"))
+  end
+  y = y - 4
+  putMid(d.reset, 32)
+  d:SetHeight(-y + 14)
+  E.placeSettings()
+  d:Show()
+end
+
+-- Edit a spec: update() treats it as the current one and keeps the Test lighting on.
 function E.show(form)
+  E.carryDrop()   -- D: an icon held is taken off before another spec is drawn
   E.form = form
   currentMode = nil; update()
   local t = E.bar()
-  E.fit()
   for k, c in pairs(t.forms) do c:SetChecked(k == form) end
-  for _, f in ipairs(E.FORMS) do if f[1] == form then t.shown.label:SetText(T("Show in %s"):format(T(f[2]))) end end
-  t.shown:SetChecked(not (db.formShown and db.formShown[form] == false))
-  t.snap:SetChecked(db.editSnap == true)
-  E.refreshLook()
+  -- 0.1.0, his: "the done button is getting pushed off the screen slightly due to the check box "show in
+  -- assassination"". G: the window is as wide as its row of spec boxes (Hunter HUD's "Beast Mastery"), never under 420.
+  local w = 24 - 18
+  for _, f in ipairs(E.FORMS) do w = w + 18 + 30 + (plain(t.forms[f[1]].label:GetStringWidth()) or 60) end
+  w = math.max(420, math.ceil(w + 30))
+  t:SetWidth(w)
+  t.hint:SetWidth(w - 56)
+  t.grid:SetChecked(E.gridOn())
+  E.painting = true; t.gridSize:SetValue(E.gridSize()); E.painting = false
+  t.gridSize:SetEnabled(E.gridOn())
+  t.snap:SetChecked(E.snapOn())
+  E.fit()
   E.drawGrid()
-  E.paintHidden()
+  E.paintSettings()
   if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
 end
 
--- The edit bar's Look section follows the saved settings (also after a command or Reset all).
-function E.refreshLook()
-  local t = E.tool
-  if not t then return end
-  if t.casterArt.GenerateMenu then t.casterArt:GenerateMenu() end
-  local ws = db.theme == "wildshape"
-  t.casterArt:SetEnabled(ws)
-  t.casterArt.label:SetFontObject(ws and "GameFontHighlight" or "GameFontDisable")
-  for _, s in ipairs({ { t.scale, db.scale }, { t.gapTop, hud.rowGap("top") }, { t.gapBottom, hud.rowGap("bottom") }, { t.squeeze, math.floor(hud.squeezeK() * 100 + 0.5) } }) do
-    s[1]:SetValue(s[2])
-    s[1].cap:SetText(T(s[1].capFmt):format(s[2]))
+-- the settings window follows the saved settings (also after a command or Reset all)
+function E.refreshLook() E.paintSettings() end
+
+-- G: a part's Reset to default, this spec only: back in the stack and shown; a row's icons as the spec has them (its
+-- own order, none standing alone, its own icons shown again, the icons added to it taken off); the bars all shown.
+function E.resetPiece(piece)
+  if piece == "cons" then hud.cons.reset(); return end
+  if hud.tui and hud.tui.owns(piece) then hud.tui.reset(piece); return end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+  local S, f = E.mine("sockets"), hud.layoutForm()
+  local mode = MODES[f]
+  if S and S.pfloat then S.pfloat[piece] = nil; if not next(S.pfloat) then S.pfloat = nil end end
+  if E.ROWS[piece] then
+    local keys = {}
+    for _, k in pairs(S and S[piece] or {}) do if k then keys[k] = true end end
+    for _, k in ipairs(E.rowKeys(piece)) do keys[k] = true end
+    local stock, own = piece == "top" and mode.slots or (mode.long or {}), {}
+    for _, d in ipairs(stock) do keys[hud.iconKey(d)] = true; own[hud.iconKey(d)] = true end
+    if piece == "bottom" then for _, d in ipairs(BUFFROW) do keys[hud.iconKey(d)] = true; own[hud.iconKey(d)] = true end end
+    if S then
+      S[piece] = nil
+      -- BUILD SLOTS: its number of slots back to the default, and its own icons back from the other rows (their slots
+      -- there left empty)
+      if S.slots then S.slots[piece] = nil; if not next(S.slots) then S.slots = nil end end
+      for _, r in ipairs(E.ROW3) do
+        for p, k in pairs(r ~= piece and S[r] or {}) do if k and own[k] then S[r][p] = false end end
+      end
+      if S.float then for k in pairs(keys) do S.float[k] = nil end; if not next(S.float) then S.float = nil end end
+    end
+    local H = E.mine("hidden")
+    if H then for k in pairs(keys) do H[k] = nil end; E.tidy("hidden") end
+    local G = E.mine("ghost")   -- 2026-12-17: hidden out of Edit, shown again
+    if G then for k in pairs(keys) do G[k] = nil end; E.tidy("ghost") end
+    local A, cat = E.mine("added"), E.catalogue()
+    if A then
+      for k in pairs(A) do local e = cat.byKey[k]; if e and e.row == piece then A[k] = nil end end
+      E.tidy("added")
+    end
   end
-  -- 2026-12-01: while Compact (the menu) is on, its spacing and no names stand; these wait, greyed and unchanged
-  local cp = hud.compactOn()
-  if cp then t.squeeze.cap:SetText(T("Vertical spacing: Compact")) end
-  t.squeeze.cap:SetFontObject(cp and "GameFontDisable" or "GameFontHighlight")
-  if cp then t.squeeze:Disable() else t.squeeze:Enable() end
-  -- 2026-12-06: and each row's spacing, held at the theme's (the slider shows it, greyed)
-  for _, sl in pairs({ top = t.gapTop, bottom = t.gapBottom }) do
-    sl.cap:SetFontObject(cp and "GameFontDisable" or "GameFontHighlight")
-    if cp then sl:Disable() else sl:Enable() end
+  if S then E.tidy("sockets") end
+  local P = E.mine("pieceHidden")
+  if P then
+    P[piece] = nil
+    if piece == "bars" then for _, k in ipairs({ "health", "power", "combo", "mana", "art" }) do P[k] = nil end end
+    E.tidy("pieceHidden")
   end
-  local on = db.nametags ~= false
-  t.nametags:SetChecked(on and not cp)
-  t.nametags:SetEnabled(not cp)
-  if t.nameSize.GenerateMenu then t.nameSize:GenerateMenu() end
-  t.nameSize:SetEnabled(on and not cp)
-  t.nametags.label:SetFontObject((on and not cp) and "GameFontHighlight" or "GameFontDisable")
-  t.nameSizeLabel:SetFontObject((on and not cp) and "GameFontHighlight" or "GameFontDisable")
+  currentMode = nil; update(); hud.applyLayout()
+  E.paintSettings()
+  if E.addFrame and E.addFrame:IsShown() then E.paintAdd() end
 end
 
 -- Copy the edited form's layout to every form (was the menu's "Copy this form's layout to all").
@@ -4700,7 +6350,7 @@ function E.copyAll()
     for k, x in pairs(v) do c[k] = copy(x) end
     return c
   end
-  for _, k in ipairs({ "sockets", "pieceHidden", "hidden", "added" }) do
+  for _, k in ipairs({ "sockets", "pieceHidden", "hidden", "added", "ghost" }) do
     local mine = db[k] and db[k][f]
     db[k] = nil
     if mine then
@@ -4717,7 +6367,7 @@ end
 -- this character hasn't learned is greyed: ticked, it shows once learned, as the form's own icons do.
 E.ADD_NAMES = { Tea = "Thistle Tea", Rage = "Rage Potion", Mana = "Mana Potion" }
 function E.addLearned(d)
-  if d.kind == "item" or next(known) == nil then return true end
+  if d.kind == "item" or d.user or next(known) == nil then return true end   -- F: an item or a macro of yours
   if d.kind == "stacks" then return (hud.talents and (hud.talents[d.name] or 0) > 0) or (db and db.eclipseSeen) or false end
   if d.kind == "castproc" then return (hud.talents and (hud.talents[d.name] or 0) > 0) or false end
   if d.ccIcon then return known["Omen of Clarity"] or (db and db.omenSeen) or false end
@@ -4738,15 +6388,20 @@ function E.addPanel()
   p.note = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   p.note:SetPoint("BOTTOMLEFT", 14, 10)
   p.note:SetText(T("Grey: not learned yet. It shows once learned."))
+  -- D (2026-12-18 [B]): how to put one on, above the note
+  p.how = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  p.how:SetPoint("BOTTOMLEFT", 14, 24)
+  p.how:SetWidth(336); p.how:SetJustifyH("LEFT")
+  LOC.fix(p.how, "Drag one onto a slot, or tick it. A spell, an item or a macro can be dragged onto a slot too.")
   p.heads, p.boxes, p.customDelBtns = {}, {}, {}
 
-  -- Custom skill creator bar (anchored cleanly above bottom note)
+  -- DevilHUD custom: creator bar for any spell/buff/debuff/HoT/Item ID
   p.custKindIdx = 1
   p.custRow = "top"
 
   local cBox = CreateFrame("EditBox", nil, p, "InputBoxTemplate")
   cBox:SetSize(166, 20)
-  cBox:SetPoint("BOTTOMLEFT", 16, 28)
+  cBox:SetPoint("BOTTOMLEFT", 16, 48)
   cBox:SetAutoFocus(false)
   cBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
   p.custInput = cBox
@@ -4784,7 +6439,7 @@ function E.addPanel()
   p.custAddBtn = aBtn
 
   local cLbl = p:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  cLbl:SetPoint("BOTTOMLEFT", 14, 52)
+  cLbl:SetPoint("BOTTOMLEFT", 14, 72)
   cLbl:SetText(T("Add custom spell / buff / Item ID:"))
   p.custLabel = cLbl
 
@@ -4814,6 +6469,20 @@ function E.paintAdd()
   for _, e in ipairs(C.list) do if e.home == "racial" and E.racialListed(e.def) then racial[#racial + 1] = e end end
   if #racial > 0 then groups[#groups + 1] = { home = "racial", items = racial, at = #E.ADD_FROM + 1 } end
   names.racial = T("Racials")
+  -- G (2026-12-16 [B], Class HUD; DevilHUD 2026-12-17): this form's own icons taken off the HUD (hidden), first: tick
+  -- one to bring it back. A hidden icon has left its row in Edit mode too, so this is where it is found again.
+  local off, seen, mode = {}, {}, MODES[f]
+  for _, l in ipairs({ mode.slots, mode.long or {}, BUFFROW }) do
+    for _, d in ipairs(l) do
+      local k = hud.iconKey(d)
+      if k and not seen[k] and not d.legacy and usable(d) and E.isHidden(d) then
+        seen[k] = true
+        off[#off + 1] = { key = k, def = d, own = true }
+      end
+    end
+  end
+  if #off > 0 then groups[#groups + 1] = { home = "off", items = off, at = 0 } end
+  names.off = T("Taken off")
   local bySize = {}
   for i, g in ipairs(groups) do bySize[i] = g end
   table.sort(bySize, function(a, b) if #a.items ~= #b.items then return #a.items > #b.items end return a.at < b.at end)
@@ -4826,19 +6495,15 @@ function E.paintAdd()
   local LINE, COLW, TOP = 20, 170, -30
   local nh, nb = 0, 0
   -- what the two rows hold now: a ticked icon left out of them is red, and once both rows are full the unticked
-  -- ones wait (edit mode lists every icon, hidden ones too)
+  -- ones wait
   local placed, lost = {}, false
   for _, d in ipairs(activeSlots) do placed[d] = true end
   for _, d in ipairs(activeRow) do placed[d] = true end
-  local full = #activeSlots >= maxTop() and #activeRow >= maxBot()
-  local function head(text, x, line)
-    nh = nh + 1
-    local hd = p.heads[nh] or p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    p.heads[nh] = hd
-    hd:ClearAllPoints(); hd:SetPoint("TOPLEFT", x + 2, TOP - line * LINE - 4)
-    hd:SetText(text)
-    hd:Show()
-  end
+  -- BUILD SLOTS: full = no row has an empty slot left (a row's Slots setting is its limit; without one, its frames)
+  local R = E.room or {}
+  local full = not (R.top or R.bottom)
+  -- D (2026-12-18 [B]): a box per entry; each can also be dragged onto a slot (E.carryStart), by its picture and name
+  -- (the tick box itself greys out once every row is full, and a drag onto an icon still works then: Blizzard's swap)
   local function box(e, x, line)
     nb = nb + 1
     local b = p.boxes[nb]
@@ -4849,23 +6514,41 @@ function E.paintAdd()
       b.pic:SetSize(16, 16); b.pic:SetPoint("LEFT", b, "RIGHT", 1, 0)
       b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
       b.label:SetPoint("LEFT", b.pic, "RIGHT", 4, 0)
-      b:SetScript("OnClick", function(self) E.setAdded(self.key, self:GetChecked()) end)
+      b:SetScript("OnClick", function(self)
+        if self.own then E.setHidden(self.key, not self:GetChecked()) else E.setAdded(self.key, self:GetChecked()) end
+      end)
+      b.grab = CreateFrame("Frame", nil, b)
+      b.grab:SetPoint("TOPLEFT", b.pic, "TOPLEFT", -1, 2)
+      b.grab:SetSize(COLW - 26, 20)
+      b.grab:EnableMouse(true)
+      b.grab:RegisterForDrag("LeftButton")
+      b.grab:SetScript("OnDragStart", function(self) local o = self:GetParent(); if o.entry then E.carryStart(o.entry, "drag") end end)
+      b.grab:SetScript("OnDragStop", function() if E.carry and E.carry.mode == "drag" then E.putDown() end end)
       p.boxes[nb] = b
     end
     local d = e.def
-    b.key = e.key
+    b.key, b.own, b.entry = e.key, e.own, e
     b:ClearAllPoints(); b:SetPoint("TOPLEFT", x, TOP - line * LINE)
     local tex
     if d.kind == "item" then pcall(function() tex = C_Item.GetItemIconByID(d.ids[1]) end) else tex = hud.defTexture(d) end
     b.pic:SetTexture(tex or 134400)
-    b.label:SetText(E.ADD_NAMES[d.short] and LOC.word(E.ADD_NAMES[d.short]) or d.name and LOC.spell(d.name) or d.short)
-    local on = E.isAdded(e.key)
+    if d.user then b.label:SetText(hud.userName(d) or d.key)   -- F step 2: an item's or macro's whole name
+    else b.label:SetText(E.ADD_NAMES[d.short] and LOC.word(E.ADD_NAMES[d.short]) or d.name and LOC.spell(d.name) or d.short) end
+    local on = (e.own and not E.isHidden(d)) or (not e.own and E.isAdded(e.key))
     b.label:SetFontObject((E.addLearned(d) and (on or not full)) and "GameFontHighlightSmall" or "GameFontDisableSmall")
     b.noRoom = on and not placed[d] and usable(d) or false
     if b.noRoom then b.label:SetTextColor(1, 0.3, 0.25); lost = true end
     b:SetChecked(on)
     b:SetEnabled(on or not full)
     b:Show()
+  end
+  local function head(text, x, line)
+    nh = nh + 1
+    local hd = p.heads[nh] or p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    p.heads[nh] = hd
+    hd:ClearAllPoints(); hd:SetPoint("TOPLEFT", x + 2, TOP - line * LINE - 4)
+    hd:SetText(text)
+    hd:Show()
   end
   for c = 1, 2 do
     table.sort(cols[c], function(a, b) return a.at < b.at end)
@@ -4876,9 +6559,11 @@ function E.paintAdd()
       for _, e in ipairs(g.items) do box(e, x, line); line = line + 1 end
     end
   end
-  -- 2.5.0: the other spells this druid knows, below both columns, read down the left column and on down the right
+  -- D (DevilHUD 2.5.0): the other spells this character knows, below both columns, read down the left column and on
+  -- down the right. A General one (Attack, a profession) only once added, by a drop from the spellbook.
   local rows = math.max(n[1], n[2])
-  local ex = E.extraList
+  local ex = {}
+  for _, e in ipairs(E.extraList) do if not e.general or E.isAdded(e.key) then ex[#ex + 1] = e end end
   if #ex > 0 then
     head(T("Other spells"), 14, rows)
     local half = math.ceil(#ex / 2)
@@ -4887,7 +6572,18 @@ function E.paintAdd()
     end
     rows = rows + 1 + half
   end
-  -- Custom skills added by the player (with X remove button, reusable frames)
+  -- F step 2: the items and macros put in this spec's slots, under the other spells: untick one to take it off
+  local us = {}
+  for _, e in ipairs(hud.added(f)) do if e.home == "user" then us[#us + 1] = e end end
+  if #us > 0 then
+    head(T("Items and macros"), 14, rows)
+    local half = math.ceil(#us / 2)
+    for i, e in ipairs(us) do
+      if i <= half then box(e, 14, rows + i) else box(e, 14 + COLW, rows + i - half) end
+    end
+    rows = rows + 1 + half
+  end
+  -- DevilHUD custom: player-added custom skills (with X remove button)
   if #E.customList == 0 and db and db.customSkills and #db.customSkills > 0 then E.rebuildCustom() end
   local cl = E.customList
   local nd = 0
@@ -4919,14 +6615,19 @@ function E.paintAdd()
   p.note:SetText(T(lost and "Red: no room in the rows. Untick one to make room."
     or full and "Both rows are full. Untick one to add another."
     or "Grey: not learned yet. It shows once learned."))
-  p:SetSize(14 + 2 * COLW + 10, -TOP + rows * LINE + 72)
+  p:SetSize(14 + 2 * COLW + 10, -TOP + rows * LINE + 98)   -- DevilHUD custom: + custom creator bar
 end
 
 function E.start()
   if InCombatLockdown and InCombatLockdown() then say(T("not in combat.")); return end
+  if not db.editG then   -- G: the old Snap box was the grid and snapping in one; ticked, it meant the grid
+    if db.editSnap == true then db.editGrid = true end
+    db.editSnap, db.editG = nil, true
+  end
   E.movers = E.movers or {}
-  for _, p in ipairs(E.PIECES) do E.movers[p[1]] = E.movers[p[1]] or moverFor(p[1], p[2]) end
+  for _, p in ipairs(E.PIECES) do E.movers[p[1]] = E.movers[p[1]] or moverFor(p[1]) end
   E.on = true
+  E.sel = nil   -- G: it opens with nothing selected, the HUD one box
   -- edit mode owns moving: the legacy /devilhud unlock drag is off while it is open (his rule: keep lock and
   -- unlock for legacy users, edit mode takes priority); Done puts the lock back as it was
   bg:Hide(); hud:EnableMouse(false)
@@ -4934,15 +6635,23 @@ function E.start()
   if menu then menu:Hide() end
   E.bar():Show()
   E.keysState()
+  -- 2026-12-17 [B]: Action bar mode's secure buttons stop taking the mouse at once (B.sync: "mouse" is off while
+  -- editing), not on its next tick, so a click or a right-click on an icon in Edit mode never casts
+  if hud.bar then hud.bar.sync() end
+  if hud.cons then hud.cons.edit(true) end
+  if hud.tui then hud.tui.edit(true) end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
   E.show(currentModeKey())   -- the live form, never the last one drawn
 end
 
 -- 2.5.7: the Keybinds button is live only with Action bar mode on (turning it on or off reloads the UI)
+-- G (2026-12-17): it sits in a row's settings, which read hud.barModeOn each time they are drawn
 function E.keysState()
-  if E.tool and E.tool.keys then E.tool.keys:SetEnabled(hud.bar and hud.bar.on() or false) end
+  if E.setFrame and E.setFrame:IsShown() and E.ROWS[E.sel] then E.paintSettings() end
 end
 
 function E.stop()
+  E.carryDrop()   -- D: an icon held is taken off
+  E.cursorSpell = nil
   E.on = false
   testUntil = 0
   for _, list in ipairs({ slots, rowSlots }) do
@@ -4952,16 +6661,21 @@ function E.stop()
     end
   end
   for _, m in pairs(E.movers or {}) do m:Hide(); m:SetScript("OnUpdate", nil) end
-  if E.allGrip and E.allGrip.from then   -- closed mid-drag (combat): keep the spot, on the grid
-    E.allGrip:SetScript("OnUpdate", nil); E.allGrip.from = nil; E.allGrip.paint(false)
+  if E.allGrip and E.allGrip.from then   -- closed mid-drag (combat): keep the spot
+    E.allGrip:SetScript("OnUpdate", nil); E.allGrip.from, E.allGrip.moved = nil, nil
     local px, py = hud.spot()
     E.setSpot(E.snap(px), E.snap(py))
   end
-  E.held, E.drag, E.dragIcon = nil, nil, nil
+  E.held, E.drag, E.dragIcon, E.sel = nil, nil, nil, nil
+  E.hideGuides()
+  if GameTooltip then GameTooltip:Hide() end
   if E.allGrip then E.allGrip:Hide() end
   if E.tool then E.tool:Hide() end
+  if E.setFrame then E.setFrame:Hide() end   -- (E.on is off, so its OnHide selects nothing)
   if E.addFrame then E.addFrame:Hide() end
   if E.gridFrame then E.gridFrame:Hide() end
+  if hud.cons then hud.cons.edit(false) end
+  if hud.tui then hud.tui.edit(false) end   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
   if hud.hasEditLayout() then db.locked = true end   -- Unlock is out while an Edit layout is in use
   setLocked(db.locked)
   currentMode = nil; update()
@@ -5057,7 +6771,10 @@ function S.canon(form)
   for _, group in ipairs({ mode.slots or {}, BUFFROW, mode.long or {} }) do
     for _, d in ipairs(group) do local k = hud.iconKey(d); if k then t[k] = true end end
   end
-  for _, e in ipairs(hud.added(form)) do local k = hud.iconKey(e.def); if k then t[k] = true end end
+  for _, e in ipairs(hud.added(form)) do   -- F step 2: never an item or a macro (a code can't carry one: "--" there)
+    local k = e.home ~= "user" and hud.iconKey(e.def)
+    if k then t[k] = true end
+  end
   return t
 end
 
@@ -5111,10 +6828,21 @@ function S.export()
     for _, r in ipairs({ { "top", "k" }, { "bottom", "j" } }) do
       local list = SK and SK[r[1]]
       if list then
-        local n = {}
-        for _, name in ipairs(list) do if own[name] then n[#n + 1] = S.hk(name) end end
+        -- BUILD SLOTS: a slot per two characters, "--" for an empty one (an older version skips it: the row closes up)
+        local n, last = {}, 0
+        for p in pairs(list) do if type(p) == "number" and p > last then last = p end end
+        for p = 1, last do local name = list[p]; n[p] = name and own[name] and S.hk(name) or "--" end
+        while #n > 0 and n[#n] == "--" do n[#n] = nil end
         put(F .. r[2], table.concat(n))
       end
+    end
+    if SK and SK.slots then   -- BUILD SLOTS: each row's Slots setting, a piece letter and a count character
+      local n = {}
+      for _, r in ipairs({ "top", "bottom" }) do
+        local c = tonumber(SK.slots[r])
+        if c and c >= 1 and c <= 61 then n[#n + 1] = S.P[r] .. S.CH:sub(c + 1, c + 1) end
+      end
+      if #n > 0 then put(F .. "z", table.concat(n)) end
     end
     if SK and SK.pfloat then
       local n = {}
@@ -5145,8 +6873,15 @@ function S.export()
       table.sort(n)
       if #n > 0 then put(F .. "x", table.concat(n)) end
     end
+    local GH = db.ghost and db.ghost[f]   -- 2026-12-17: hidden out of Edit only (older versions skip "g")
+    if GH then
+      local n = {}
+      for name in pairs(GH) do if own[name] then n[#n + 1] = S.hk(name) end end
+      table.sort(n)
+      if #n > 0 then put(F .. "g", table.concat(n)) end
+    end
     local n = {}
-    for _, e in ipairs(hud.added(f)) do if e.home ~= "racial" then n[#n + 1] = S.hk(e.key) end end
+    for _, e in ipairs(hud.added(f)) do if e.home ~= "racial" and e.home ~= "user" then n[#n + 1] = S.hk(e.key) end end
     table.sort(n)
     if #n > 0 then put(F .. "a", table.concat(n)) end
     local A, r = db.added and db.added[f], {}
@@ -5171,7 +6906,7 @@ function S.parse(code)
   if not body or S.sum(body) ~= sum then return nil, "the code is cut off or damaged" end
   local function clamp(v, lo, hi) v = tonumber(v); if not v then return nil end; return math.max(lo, math.min(hi, v)) end
   local known, addable = S.known(), S.addKnown()
-  local out = { sockets = {}, hidden = {}, pieceHidden = {}, added = {} }
+  local out = { sockets = {}, hidden = {}, pieceHidden = {}, added = {}, ghost = {} }
   for k, v in body:gmatch("([^=;]+)=([^;]*)") do
     local px, py = v:match("^(%-?%d+),(%-?%d+)$")
     if k == "p" and px then out.pos = { clamp(px, -4000, 4000), clamp(py, -4000, 4000) }
@@ -5188,9 +6923,21 @@ function S.parse(code)
         end
         if #o == 4 then mine("sockets").order = o end
       elseif what == "k" or what == "j" then
+        -- BUILD SLOTS: one slot per two characters; "--", or an icon this version doesn't know, is an empty slot (a
+        -- code from before slots has none: its icons read packed from slot 1)
         local list = {}
-        for c in v:gmatch("..") do if known[c] then list[#list + 1] = known[c] end end
+        for c in v:gmatch("..") do list[#list + 1] = known[c] or false end
+        while #list > 0 and list[#list] == false do list[#list] = nil end
         mine("sockets")[what == "k" and "top" or "bottom"] = list
+      elseif what == "z" then   -- BUILD SLOTS: the rows' Slots settings
+        for c, n in v:gmatch("(%w)(%w)") do
+          local r, at = S.back(S.P, c), S.CH:find(n, 1, true)
+          if E.ROWS[r] and at and at > 1 then
+            local SK = mine("sockets")
+            SK.slots = SK.slots or {}
+            SK.slots[r] = math.min(at - 1, hud.cap(r))
+          end
+        end
       elseif what == "e" then
         for c, x2, y2 in v:gmatch("(%w)(%w%w)(%w%w)") do
           local pc = S.back(S.P, c)
@@ -5206,6 +6953,8 @@ function S.parse(code)
         for c in v:gmatch(".") do local pc = S.back(S.P, c); if pc then mine("pieceHidden")[pc] = true end end
       elseif what == "x" then
         for c in v:gmatch("..") do if known[c] then mine("hidden")[known[c]] = true end end
+      elseif what == "g" then   -- 2026-12-17: hidden out of Edit only
+        for c in v:gmatch("..") do if known[c] then mine("ghost")[known[c]] = true end end
       elseif what == "a" then
         for c in v:gmatch("..") do if addable[c] then mine("added")[addable[c]] = true end end
       elseif what == "r" then   -- 2.5.0: a racial unticked (another race's are not in this list, so skipped)
@@ -5218,7 +6967,7 @@ function S.parse(code)
     -- anything else (a later version's extra keys, an icon this version lacks) is skipped, never applied
   end
   if not out.pos then return nil, "the code has no HUD position in it" end
-  for _, k in ipairs({ "sockets", "hidden", "pieceHidden", "added" }) do
+  for _, k in ipairs({ "sockets", "hidden", "pieceHidden", "added", "ghost" }) do
     for f, t in pairs(out[k]) do if not next(t) then out[k][f] = nil end end
     if not next(out[k]) then out[k] = nil end
   end
@@ -5228,8 +6977,19 @@ end
 function S.import(code)
   local t, why = S.parse(code)
   if not t then return false, why end
+  hud.settle()
   db.x, db.y = t.pos[1], t.pos[2]
-  db.sockets, db.hidden, db.pieceHidden, db.added = t.sockets, t.hidden, t.pieceHidden, t.added
+  -- F step 2: this character's items and macros stay on (no code carries them); they take free slots in the new layout
+  local mine = {}
+  for f, A in pairs(db.added or {}) do
+    for k, v in pairs(A) do if v == true and E.isUserKey(k) then mine[f] = mine[f] or {}; mine[f][k] = true end end
+  end
+  db.sockets, db.hidden, db.pieceHidden, db.added, db.ghost = t.sockets, t.hidden, t.pieceHidden, t.added, t.ghost
+  for f, K in pairs(mine) do
+    db.added = db.added or {}
+    db.added[f] = db.added[f] or {}
+    for k in pairs(K) do db.added[f][k] = true end
+  end
   db.layout, db.free = nil, nil
   if hud.hasEditLayout() then setLocked(true) end
   currentMode = nil; wsKey = false
@@ -5318,16 +7078,19 @@ end
 
 -- 2.4.0 (2026-10-08 [A]): the tabbed menu. Its settings: db.formShown, db.casterArt.
 
-local function buildMenu()
-  local m = CreateFrame("Frame", "DevilHUDMenu", UIParent, "BasicFrameTemplateWithInset")
-  m:SetSize(290, 804)   -- +50 for customizable max slot sliders (top/bottom)
+-- Overhaul A (2026-12-21 [B]): basic = the short menu, the same boxes with the rest left out (src\guide.lua picks which
+-- one opens); a button at the bottom of each opens the other.
+hud.menus = {}
+local function buildMenu(basic)
+  local m = CreateFrame("Frame", basic and "DevilHUDMenuBasic" or "DevilHUDMenu", UIParent, "BasicFrameTemplateWithInset")
+  m:SetSize(290, 804)   -- DevilHUD: +50 for Max top / Max bottom sliders
   m:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
   m:SetFrameStrata("DIALOG")
   m:SetMovable(true); m:EnableMouse(true); m:SetClampedToScreen(true)
   m:RegisterForDrag("LeftButton")
   m:SetScript("OnDragStart", m.StartMoving)
   m:SetScript("OnDragStop", m.StopMovingOrSizing)
-  if UISpecialFrames then table.insert(UISpecialFrames, "DevilHUDMenu") end
+  if UISpecialFrames then table.insert(UISpecialFrames, m:GetName()) end
   m.title = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   m.title:SetPoint("TOP", m, "TOP", 0, -5)
   m.title:SetText("DevilHUD " .. VERSION)
@@ -5409,7 +7172,7 @@ local function buildMenu()
   m.compact:SetScript("OnLeave", function() GameTooltip:Hide() end)
   -- 2026-11-29 [B]: the form's resource bar in every form (the same /devilhud power; edit mode hides it in one form)
   m.power = check("Show Resource Bar", function(v) quietly("power " .. (v and "on" or "off")) end)
-  m.formName = check("Show form name", function(v) quietly("formname " .. (v and "on" or "off")) end)
+  if not basic then m.formName = check("Show form name", function(v) quietly("formname " .. (v and "on" or "off")) end) end
   m.energyAll = check("Show energy in every form", function(v) quietly("energy " .. (v and "on" or "off")) end)
   m.energyAll:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -5417,7 +7180,8 @@ local function buildMenu()
     GameTooltip:Show()
   end)
   m.energyAll:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  m.shiftMarks = check("Shift cost marks on mana", function(v) quietly("shiftmarks " .. (v and "on" or "off")) end)
+  if not basic then m.shiftMarks = check("Shift cost marks on mana", function(v) quietly("shiftmarks " .. (v and "on" or "off")) end) end
+  if basic then m.cons = check("Show Consumables", function(v) quietly("consumables " .. (v and "on" or "off")) end) end   -- (the full menu has no room for it)
   -- 2.4.1, his: "'Unlock' is a check button on the main menu. edit is the advanced mode." (the same /devilhud
   -- unlock and lock)
   -- 2.4.1, his: "lets invert unlock to lock. so its checked by default". Unticked = drag the HUD.
@@ -5432,6 +7196,7 @@ local function buildMenu()
   m.lockBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
   -- 2.5.0: Action bar mode (a player's ask for keys "like in the normal bars"; his: "a 1 button click to switch it
   -- over with a confirmation window"). The box asks first, then reloads (DevilHUD_Bar.lua).
+  if not basic then
   m.barMode = check("Action bar mode", function(v) quietly("bars " .. (v and "on" or "off")) end)
   m.barMode:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -5439,6 +7204,7 @@ local function buildMenu()
     GameTooltip:Show()
   end)
   m.barMode:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  end
   y = y - 6
   -- 2.4.0, his: "the balance/resto display boxes could at the least be merged into one dropdown". Which HUD
   -- caster form shows. Moonkin Form keeps Balance in every choice ("moonkin": Balance in Moonkin Form only);
@@ -5494,6 +7260,10 @@ local function buildMenu()
   -- two sliders are present in both menu and edit as well". The same /dhud vertical as edit mode's slider, greyed in
   -- Compact; in the right column, as in edit mode, beside Scale: the row line is full and the menu 754 tall on his
   -- 768-tall screen, so no new line. (On Opacity's line, Russian "Opacity: 100%" ran past half a line.)
+  if basic then
+    m.scale = slider(0.5, 2.5, 0.05, "scale", "%.2f", "Scale: %.2f")
+    m.opacity = slider(10, 100, 5, "opacity", "%d%%", "Opacity: %d%%")
+  else
   m.scale = slider(0.5, 2.5, 0.05, "scale", "%.2f", "Scale: %.2f", 0)
   m.squeeze = slider(0, 100, 5, "vertical", "%d%%", "Vertical: %d%%", 1)
   y = y - 50
@@ -5509,11 +7279,22 @@ local function buildMenu()
   m.maxBot = slider(6, 30, 1, "maxbot", "%d", "Max bottom: %d", 1)
   y = y - 50
   m.opacity = slider(10, 100, 5, "opacity", "%d%%", "Opacity: %d%%")
+  end
 
   -- 2.4.0, his: "couldnt we just put layout in general and look in edit" and "edit just needs to be a tiny bar
   -- that says edit". One page, no tabs: the Look settings live in edit mode's bar now.
   y = y - 4
-  m.edit = button("Edit", 100, function() hud.edit.start() end)
+  if basic then
+    if hud.tui then m.totalui = button("UI Mode...", 122, function() hud.tui.window() end) end
+  else
+  m.edit = button("Edit mode", 100, function() hud.edit.start() end)
+  if hud.tui then   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua: Edit and UI Mode... share Edit's line (the A mock-up's)
+    m.edit:SetWidth(122); m.edit:ClearAllPoints(); m.edit:SetPoint("TOPLEFT", page, "TOPLEFT", 18, y + 28)
+    m.totalui = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    m.totalui:SetSize(122, 22); m.totalui:SetPoint("TOPRIGHT", page, "TOPRIGHT", -18, y + 28)
+    LOC.fix(m.totalui, "UI Mode...")
+    m.totalui:SetScript("OnClick", function() hud.tui.window() end)
+  end
   y = y - 6
   heading("Share")
   m.export = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
@@ -5527,6 +7308,21 @@ local function buildMenu()
   LOC.fix(m.import, "Import")
   m.import:SetScript("OnClick", function() hud.share.dialog("import") end)
   y = y - 28
+  end
+  if basic then m:SetHeight(62 - y) end   -- its own lines and the bottom's
+  if hud.guide then   -- src\guide.lua: the other menu, and the How-to on the title bar
+    m.other = CreateFrame("Button", nil, m, "UIPanelButtonTemplate")
+    m.other:SetSize(122, 22); m.other:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 18, 30)
+    LOC.fix(m.other, basic and "Advanced menu" or "Basic menu")
+    m.other:SetScript("OnClick", function() hud.pickMenu(not basic) end)
+    m.help = CreateFrame("Button", nil, m, "UIPanelButtonTemplate")
+    m.help:SetSize(22, 20); m.help:SetPoint("TOPRIGHT", m, "TOPRIGHT", -24, -1); m.help:SetText("?")
+    m.help:SetScript("OnClick", function() hud.guide.howto() end)
+    m.help:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(T("How-to"), 1, 1, 1); GameTooltip:Show()
+    end)
+    m.help:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  end
 
   -- 2.4.0, his: "the test feature is also accomplished in edit so that button can be removed. the command
   -- stays" (edit mode lights every tracker; /devilhud test is unchanged).
@@ -5559,6 +7355,7 @@ end
 
 refreshMenu = function()
   if hud.edit and hud.edit.refreshLook then hud.edit.refreshLook() end
+  if hud.guide then hud.guide.refresh() end   -- the setup window and the How-to
   if not menu or not menu:IsShown() then return end
   for _, d in ipairs({ menu.casterHud, menu.theme, menu.lang }) do if d.GenerateMenu then d:GenerateMenu() end end
   menu.always:SetChecked(db.showAlways ~= false)
@@ -5571,11 +7368,14 @@ refreshMenu = function()
   menu.compact:SetEnabled(not theme.wildshape)            -- 2026-12-02: not offered in Wildshape
   menu.compact.label:SetFontObject(theme.wildshape and "GameFontDisable" or "GameFontHighlight")
   menu.hpGreen:SetChecked(db.hpGreen and true or false)   -- 2.4.9
+  if menu.formName then
   menu.formName:SetChecked(db.formName ~= false)
   menu.formName:SetEnabled(not theme.noLabel)             -- Wildshape never shows it
   menu.formName.label:SetFontObject(theme.noLabel and "GameFontDisable" or "GameFontHighlight")
+  end
   if menu.energyAll then menu.energyAll:SetChecked(db.energyAll and true or false) end
   if menu.shiftMarks then menu.shiftMarks:SetChecked(db.shiftMarks and true or false) end
+  if menu.cons then menu.cons:SetChecked(hud.cons and hud.cons.on() or false) end
   local edited = hud.hasEditLayout()
   menu.lockBox:SetChecked(db.locked ~= false or edited)
   menu.lockBox:SetEnabled(not edited)
@@ -5589,14 +7389,18 @@ refreshMenu = function()
   for _, s in ipairs({ { menu.scale, db.scale }, { menu.gapTop, hud.rowGap("top") }, { menu.gapBottom, hud.rowGap("bottom") },
       { menu.maxTop, maxTop() }, { menu.maxBot, maxBot() },
       { menu.opacity, math.floor((db.opacity or 1) * 100 + 0.5) }, { menu.squeeze, math.floor(hud.squeezeK() * 100 + 0.5) } }) do
-    s[1]:SetValue(s[2])
-    s[1].cap:SetText(T(s[1].capFmt):format(s[2]))
+    if s[1] then   -- the Basic menu has two of them
+      s[1]:SetValue(s[2])
+      s[1].cap:SetText(T(s[1].capFmt):format(s[2]))
+    end
   end
   -- 2026-12-06: the menu's Vertical waits in Compact, greyed and captioned so, as edit mode's does
   local cp = hud.compactOn()
+  if menu.squeeze then
   if cp then menu.squeeze.cap:SetText(T("Vertical: Compact")) end
   menu.squeeze.cap:SetFontObject(cp and "GameFontDisable" or "GameFontHighlight")
   if cp then menu.squeeze:Disable() else menu.squeeze:Enable() end
+  end
   for _, sl in pairs({ top = menu.gapTop, bottom = menu.gapBottom }) do   -- and the rows', held
     sl.cap:SetFontObject(cp and "GameFontDisable" or "GameFontHighlight")
     if cp then sl:Disable() else sl:Enable() end
@@ -5619,8 +7423,18 @@ function LOC.apply(code)
 end
 
 local function toggleMenu()
-  menu = menu or buildMenu()
-  if menu:IsShown() then menu:Hide() else menu:Show(); refreshMenu() end
+  if menu and menu:IsShown() then menu:Hide(); return end
+  local basic = hud.guide and hud.guide.basic() or false
+  hud.menus[basic] = hud.menus[basic] or buildMenu(basic)
+  menu = hud.menus[basic]
+  menu:Show(); refreshMenu()
+end
+function hud.pickMenu(basic)   -- the button at the bottom of a menu: the other one, in the same place
+  local x, y
+  if menu and menu:IsShown() then x, y = menu:GetLeft(), menu:GetTop(); menu:Hide() end
+  hud.guide.setBasic(basic)
+  toggleMenu()
+  if x and y then menu:ClearAllPoints(); menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y) end
 end
 
 SLASH_DEVILHUD1 = "/devilhud"
@@ -5633,6 +7447,10 @@ SlashCmdList["DEVILHUD"] = function(msg)
     toggleMenu()
   elseif cmd == "debug" then
     if DevilHUD_Debug then DevilHUD_Debug.show() else say(T("the debug file did not load.")) end
+  elseif (cmd == "uimode" or cmd == "totalui") and hud.tui then   -- UI Mode (overhaul E, 2026-12-21 [B]): src\totalui.lua
+    if arg == "on" or arg == "off" then hud.tui.ask(arg == "on") else hud.tui.window() end
+  elseif cmd == "setup" and hud.guide then hud.guide.openSetup()   -- overhaul A and C (2026-12-21 [B]): src\guide.lua
+  elseif cmd == "help" and hud.guide then hud.guide.howto()
   elseif cmd == "edit" then
     -- 2.4.0, his ask: a quick way into edit mode without the menu
     if hud.edit.on then hud.edit.stop() else hud.edit.start() end
@@ -5647,14 +7465,6 @@ SlashCmdList["DEVILHUD"] = function(msg)
   elseif cmd == "bars" and (arg == "on" or arg == "off") then
     -- 2.5.0: Action bar mode, his: "a 1 button click to switch it over with a confirmation window" (DevilHUD_Bar.lua)
     if hud.bar then hud.bar.ask(arg == "on") end
-  elseif cmd == "maxtop" and tonumber(arg) then
-    db.maxTop = math.max(6, math.min(MAXSLOTS, math.floor(tonumber(arg) + 0.5)))
-    currentMode = nil; update(); if hud.applyLayout then hud.applyLayout() end
-    say(T("max top slots: %d."):format(db.maxTop))
-  elseif cmd == "maxbot" and tonumber(arg) then
-    db.maxBot = math.max(6, math.min(MAXROW, math.floor(tonumber(arg) + 0.5)))
-    currentMode = nil; update(); if hud.applyLayout then hud.applyLayout() end
-    say(T("max bottom slots: %d."):format(db.maxBot))
   elseif cmd == "scale" and tonumber(arg) then
     db.scale = math.max(0.5, math.min(2.5, tonumber(arg))); applyPosition(); say(T("scale %.2f."):format(db.scale))
   elseif cmd == "balance" and (arg == "auto" or arg == "on" or arg == "off") then
@@ -5668,6 +7478,14 @@ SlashCmdList["DEVILHUD"] = function(msg)
   elseif cmd == "overlay" and (arg == "on" or arg == "off") then
     db.overlay = (arg == "on"); if not db.overlay then hideClearcasting() end; currentMode = nil; update()
     say(T(arg == "on" and "Clearcasting tracking on." or "Clearcasting tracking off."))
+  elseif cmd == "maxtop" and tonumber(arg) then
+    db.maxTop = math.max(6, math.min(MAXSLOTS, math.floor(tonumber(arg) + 0.5)))
+    currentMode = nil; update()
+    say(T("max top slots: %d."):format(db.maxTop))
+  elseif cmd == "maxbot" and tonumber(arg) then
+    db.maxBot = math.max(6, math.min(MAXROW, math.floor(tonumber(arg) + 0.5)))
+    currentMode = nil; update()
+    say(T("max bottom slots: %d."):format(db.maxBot))
   elseif cmd == "opacity" and tonumber(arg) then
     db.opacity = math.max(10, math.min(100, math.floor(tonumber(arg) + 0.5))) / 100
     hud.applyShown(hud.testing)
@@ -5743,6 +7561,9 @@ SlashCmdList["DEVILHUD"] = function(msg)
   elseif cmd == "shiftmarks" and (arg == "on" or arg == "off") then
     db.shiftMarks = arg == "on" or nil; update()
     say(T(arg == "on" and "shift-cost marks on the mana bar: one per form you know, in its colour." or "shift-cost marks off."))
+  elseif (cmd == "consumables" or cmd == "cons") and (arg == "on" or arg == "off") then   -- BUILD BAG: src\consumables.lua
+    if hud.cons and hud.cons.show(arg == "on") == false then return end
+    say(T(arg == "on" and "Consumables on: your potions, elixirs, food and the like in a small bag of their own, one for each spec (first filled with its suggested Basic set)." or "Consumables off."))
   elseif cmd == "nametags" and (arg == "on" or arg == "off") then
     db.nametags = arg == "on"; currentMode = nil; update()
     say(T(arg == "on" and "nametags on: each icon's name shows under it." or "nametags off: icons only."))
@@ -5773,15 +7594,20 @@ SlashCmdList["DEVILHUD"] = function(msg)
     -- freehand, hidden icons and Show ticks survived it). Now everything goes; kept are only facts the HUD has
     -- learned about the client (aura IDs seen, Omen/Eclipse seen), which no setting chose.
     if hud.edit and hud.edit.on then hud.edit.stop() end
-    local keep = { auraIDs = db.auraIDs, omenSeen = db.omenSeen, eclipseSeen = db.eclipseSeen }
+    local bars = hud.tui and hud.tui.on()
+    local keep = { guide = db.guide, auraIDs = db.auraIDs, omenSeen = db.omenSeen, eclipseSeen = db.eclipseSeen }
+    keep.cons = db.cons and db.cons.loadouts and { loadouts = db.cons.loadouts }   -- (2026-12-23: saved by name, deleted by name)
     wipe(db)
     for k, v in pairs(keep) do db[k] = v end
     for k, v in pairs(defaults) do db[k] = v end
+    hud.settle()
     applyPosition(); applyTheme(db.theme); setLocked(true); hud:Show(); currentMode = nil; update()
     for _, s in ipairs(slots) do hud.fitLabel(s) end
     for _, s in ipairs(rowSlots) do hud.fitLabel(s) end
     LOC.setLang(db.lang); LOC.retext()   -- 2.4.10: the language is a setting too (back to Auto)
+    if hud.cons then hud.cons.sync() end   -- BUILD BAG: closed, its spot and what you put in it forgotten
     say(T("everything reset."))
+    if bars then ReloadUI() end   -- UI Mode is off with it: the game's bars come back
   else
     local n = 0
     for _ in pairs(known) do n = n + 1 end
@@ -5791,7 +7617,9 @@ SlashCmdList["DEVILHUD"] = function(msg)
       T(regen.ticking and "in 2-second ticks" or (regen.gainAt and "continuous" or "not seen yet"))))
     say(T("real auras in combat (Blizzard's mirrors): %s."):format(hud.mirStatus()))
     if hud.bar then say(hud.bar.status()) end   -- 2.5.0: Action bar mode, and /devilhud bars on/off
-    say(T("/devilhud alone opens the menu. Commands: status, debug, edit, language auto/en/de/fr/es/ru, always on/off, health on/off, healthcolor red/green, power on/off, formname on/off, energy on/off, shiftmarks on/off, pips on/off, nametags on/off, namesize 7-10, unlock, lock, scale N, gap N, vertical 0-100, compact on/off, opacity 10-100, theme wildshape/radiant/plain/smooth/forged, anim on/off (or glow/shift/shimmer/particles), preview moonkin/nightelf/tauren/skyborne/off, resto auto/on/off, balance auto/on/off, overlay on/off, mirrors on/off, test, showall, hide, show, reset."))
+    if hud.tui then say(hud.tui.status()) end   -- UI Mode (overhaul E, 2026-12-21 [B]): on or off, /devilhud uimode
+    if hud.guide then say(hud.guide.status()) end   -- the How-to and the setup window
+    say(T("/devilhud alone opens the menu. Commands: status, debug, edit, language auto/en/de/fr/es/ru, always on/off, health on/off, healthcolor red/green, power on/off, formname on/off, energy on/off, shiftmarks on/off, pips on/off, consumables on/off, nametags on/off, namesize 7-10, unlock, lock, scale N, gap N, vertical 0-100, compact on/off, opacity 10-100, theme wildshape/radiant/plain/smooth/forged, anim on/off (or glow/shift/shimmer/particles), preview moonkin/nightelf/tauren/skyborne/off, resto auto/on/off, balance auto/on/off, overlay on/off, mirrors on/off, test, showall, hide, show, reset."))
   end
   refreshMenu()
 end
@@ -5801,8 +7629,12 @@ f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:RegisterEvent("SPELLS_CHANGED")
 pcall(f.RegisterEvent, f, "BAG_UPDATE_DELAYED")   -- 2.1.15: consumables
+pcall(f.RegisterEvent, f, "WEAPON_ENCHANT_CHANGED")   -- 2026-12-19 [C]: an oil or stone put on, or worn off
+pcall(f.RegisterEvent, f, "UPDATE_MACROS")   -- F step 2: a macro made, changed or deleted
+pcall(f.RegisterEvent, f, "GET_ITEM_INFO_RECEIVED")   -- F step 2: an item's name, for its label, once the client has it
 pcall(f.RegisterEvent, f, "TRAIT_CONFIG_UPDATED")   -- 2.1.9: talent changes (unknown events error)
 f:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+pcall(f.RegisterUnitEvent, f, "UNIT_DISPLAYPOWER", "player")   -- the form's power, which can come after the form: the mana bar shows with it
 f:RegisterEvent("PLAYER_TARGET_CHANGED")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
 f:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -5821,6 +7653,7 @@ f:SetScript("OnEvent", function(self, event, a1, a2, a3, a4)
   if event == "ADDON_LOADED" then
     if a1 ~= ADDON then return end
     DevilHUDDB = DevilHUDDB or {}
+    hud.fresh, hud.account = next(DevilHUDDB) == nil, DevilHUDDB   -- DevilHUD_Guide.lua: a new player, and what is saved once an account
     db = DevilHUDDB
     for k, v in pairs(defaults) do if db[k] == nil then db[k] = v end end
     -- 2.4.6 dev builds kept health as one switch (db.health); it is per form now, so an off carries to every form
@@ -5828,8 +7661,30 @@ f:SetScript("OnEvent", function(self, event, a1, a2, a3, a4)
     db.health = nil
     db.theme = THEME_NAME[db.theme] or defaults.theme
     db.probe, db.diagnostics = nil, nil   -- 2.2.3: the debug recorders are gone; clear what older versions kept
+    -- BUILD BAG (2026-12-20 [B]): the consumables were a row of the HUD for a day (installed for his look, never released):
+    -- its place in the stack, its switch, its slots and what sat in it go, or an order naming it would reset the stack
+    for f, S in pairs(db.sockets or {}) do
+      if S.cons then
+        local A = db.added and db.added[f]
+        for _, k in pairs(S.cons) do if A and type(k) == "string" and k:find("^item:") then A[k] = nil end end
+      end
+      S.cons, S.consFill = nil, nil
+      for _, k in ipairs({ "slots", "pfloat" }) do if S[k] then S[k].cons = nil; if not next(S[k]) then S[k] = nil end end end
+      for i = #(S.order or {}), 1, -1 do if S.order[i] == "cons" then table.remove(S.order, i) end end
+      if not next(S) then db.sockets[f] = nil end
+    end
+    for _, k in ipairs({ "added", "hidden", "ghost", "pieceHidden" }) do
+      for f, A in pairs(db[k] or {}) do
+        for key in pairs(A) do if key == "cons" or type(key) == "string" and key:find("^set:") then A[key] = nil end end
+        if not next(A) then db[k][f] = nil end
+      end
+    end
+    for _, k in ipairs({ "sockets", "added", "hidden", "ghost", "pieceHidden" }) do if db[k] and not next(db[k]) then db[k] = nil end end
+    db.consSeen, db.gapCons = nil, nil
     LOC.setLang(db.lang); LOC.retext()   -- 2.4.10: the language (nil: the game's)
     self:UnregisterEvent("ADDON_LOADED")
+    db.pipProbe = nil   -- (what the test builds logged)
+    if type(db.tui) == "table" then for _, k in ipairs({ "leaveLog", "fightLog", "boxLog", "dropLog", "screened" }) do db.tui[k] = nil end end
     applyPosition()
     applyTheme(db.theme)
     if hud.hasEditLayout() then db.locked = true end   -- Unlock is out while an Edit layout is in use
@@ -5843,13 +7698,20 @@ f:SetScript("OnEvent", function(self, event, a1, a2, a3, a4)
   elseif event == "UNIT_HEAL_PREDICTION" then
     hud.healUpdate()                                         -- 2026-12-08: the heal bar alone, no full redraw
     return
+  elseif event == "UPDATE_SHAPESHIFT_FORM" or event == "UNIT_DISPLAYPOWER" then
+    -- Troca imediata da barra e dos icones no mesmo frame do evento
+    update()
+    return
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     onCast(a3)
     onDebuffCast(a3)
     onSelfBuffCast(a2, a3)
+    hud.onItemCast(a2, a3)   -- 2026-12-19 [C] (before the next line, which forgets who the cast was for)
     onInnervateCast(a2, a3)
     onSpellcast(a3)
     hud.onStackCast(a3)
+    -- Responsividade de shapeshift: se a forma ja virou neste frame, atualiza a barra na hora
+    if currentModeKey() ~= currentMode then update() end
     return
   elseif event == "UNIT_SPELLCAST_SENT" then
     onSpellSent(a2, a3)
@@ -5862,6 +7724,7 @@ f:SetScript("OnEvent", function(self, event, a1, a2, a3, a4)
     hud.mirTarget()
   elseif event == "PLAYER_DEAD" then
     wipe(buffMemory)
+    wipe(hud.itemMem)   -- 2026-12-19 [C]: what stays through a death (a flask, an oil) is read again
     wipe(castTimers)   -- 2.1.33, his: "a death ends combat so the timers should decay upon death"
     pendingCast = nil
   elseif event == "SPELL_ACTIVATION_OVERLAY_SHOW" or event == "SPELL_ACTIVATION_OVERLAY_HIDE" then
@@ -5874,6 +7737,11 @@ f:SetScript("OnEvent", function(self, event, a1, a2, a3, a4)
       blizzardOwnsCC = (event == "SPELL_ACTIVATION_OVERLAY_SHOW")
       if blizzardOwnsCC then hideClearcasting() end
     end
+  elseif event == "GET_ITEM_INFO_RECEIVED" then
+    if not E.userDefs["item:" .. tostring(plain(a1))] then return end   -- only an item of yours in a slot
+    currentMode = nil
+  elseif event == "UPDATE_MACROS" then
+    currentMode = nil   -- F step 2: shown or not, its picture and name; Action bar mode lays out again (its text)
   elseif event == "BAG_UPDATE_DELAYED" then
     currentMode = nil   -- 2.1.15: a consumable gained or used up can add or drop its slot
   elseif event == "TRAIT_CONFIG_UPDATED" then
@@ -5902,7 +7770,10 @@ hud.keysPath = function()
   return ("%s > %s > %s"):format(GAMEMENU_OPTIONS or "Options", SETTINGS_KEYBINDINGS_LABEL or "Keybindings",
     BINDING_HEADER_DEVILHUD or "DevilHUD")
 end
--- 2.5.7 (2026-12-09 [B]): the Edit window's Keybinds button. The game's own Keybindings page, scrolled to the keys'
+-- 2026-12-17 [B]: whether Action bar mode is on (a row's settings in Edit mode grey Keybinds... without it)
+hud.barModeOn = function() return hud.bar and hud.bar.on() or false end
+
+-- 2.5.7 (2026-12-09 [B]): Keybinds... (a row's settings in Edit mode). The game's own Keybindings page, scrolled to the keys'
 -- section: Settings.OpenToCategory scrolls to the element of that name, and the section is named by
 -- BINDING_HEADER_DEVILHUD (Blizzard_SettingsDefinitions_Frame\Keybindings.lua). The panel opens through the game's
 -- own event (C_SettingsUtil.OpenSettingsPanel); not in combat, where the game refuses it.
@@ -5913,6 +7784,7 @@ hud.openKeys = function()
   return (pcall(Settings.OpenToCategory, id, BINDING_HEADER_DEVILHUD))
 end
 hud.getDB = function() return db end
+hud.WORD = "form"   -- DevilHUD_Guide.lua, built for every HUD: this one's displays are forms
 hud.isKnown = function(n) return known[n] or false end
 hud.rebuild = function() currentMode = nil; update() end
 hud.slotFrames = function() return slots, rowSlots end
@@ -5921,14 +7793,53 @@ hud.relayRows = function()   -- the rows laid again where they stand (a form cha
   if mode then hud.wsRelayout(hud.comboOn(mode)) end
 end
 hud.refreshMenu = function() refreshMenu() end
+hud.quietly, hud.THEME_ORDER = quietly, THEME_ORDER   -- src\guide.lua: the setup window works by the menu's own commands
+hud.BARS, hud.warnText = { hpBar, bar, manaBar, comboBar, hud.energyBar }, warnText   -- its Show me: what it draws round
 hud.say = say
+-- F (2026-12-18 [B], Class HUD's bar file): the form in now (its key), the pages (the forms, by hud.formMode
+-- above), no utility row, and every form's key, for the pass that lays out each form ahead
+hud.liveMode = function() return currentModeKey() end
+-- another resolution, a window instead of the full screen, another UI scale: everything to its place on it (see hud.onScreen). A frame
+-- after the event, when the screen has its new size; what the game locks in a fight goes at its end.
+do
+  local was, soon
+  local function changed()
+    soon = nil
+    if not db then return end
+    if not db.screen then hud.settle() end
+    local w, h = hud.screenSize()
+    local is = w .. "x" .. h
+    if was == is then return end
+    local first = was == nil
+    was = is
+    if first and (not db.screen or db.screen[1] == w and db.screen[2] == h) then return end   -- drawn for this one already
+    currentMode = nil; update(); hud.applyLayout()
+    if hud.tui and hud.tui.screen then hud.tui.screen() end
+    if hud.cons and hud.cons.screen then hud.cons.screen() end
+    local E = hud.edit
+    if E and E.on then E.drawGrid(); E.fit() end
+  end
+  local w = CreateFrame("Frame")
+  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED" }) do pcall(w.RegisterEvent, w, e) end
+  w:SetScript("OnEvent", function() if not soon then soon = true; C_Timer.After(0, changed) end end)
+end
+hud.barPaged = true
+hud.noUtil = true
+hud.modeList = function()
+  if not hud.modeKeys then
+    hud.modeKeys = {}
+    for k in pairs(MODES) do hud.modeKeys[#hud.modeKeys + 1] = k end
+    table.sort(hud.modeKeys)
+  end
+  return hud.modeKeys
+end
 
 hud:SetScript("OnUpdate", drawSpark)
 C_Timer.NewTicker(0.5, update)
 -- 2.5.3: range changes as you move and no event says so. Five times a second (Blizzard's bars' pace) each shown slot
--- asks again; only a change redraws. (Optimized: skip when HUD is hidden, and only scan active slots instead of all 60.)
+-- asks again; only a change redraws.
 C_Timer.NewTicker(0.2, function()
-  if not (db and db.shown and hud:IsShown()) then return end
+  if not hud:IsShown() then return end
   for i = 1, #activeSlots do
     local s = slots[i]
     if s and s.rangeDef and s:IsShown() and (hud.outOfRange(s.rangeDef) or nil) ~= s.rangeRed then update(); return end
@@ -5942,7 +7853,7 @@ end)
 ---------------------------------------------------------------------------------------------
 -- Combo pips over the mob that holds your points (2.1.0). Built and signed off in the Feral
 -- Helper 0.2.6-0.2.12 (2026-10-01, his "combo point visuals are vetted"), then moved here at
--- his ask: "the combo points tracker should be baked into druidhud as combo points are just
+-- his ask: "the combo points tracker should be baked into devilhud as combo points are just
 -- a part of the feral class and this has nothing to do with a rotation".
 --   * the mob is the target of your last builder, by GUID; an empty pool clears it (not
 --     within 1 s of a builder: the cast event arrives before the combo update). A finisher
@@ -5961,7 +7872,13 @@ end)
 --   * searched only while you hold points
 ---------------------------------------------------------------------------------------------
 do
-  local CP_K, CP_STEP, PIP_RISE = 1.95, 30, 10
+  -- 2026-12-18 [B], his: "we should move the floating combo points up a bit since its overlapping with icons above the
+  -- mobs head ... about 20% of the floating combo points touch the buffs/debuffs of enemy mobs": 20% of the 23 px pips
+  -- is ~5 px, so 10 -> 18 (8 up, a few px clear). His look at 18 (05:4x): "its still just barely clipping on the
+  -- numbers above the icons now": 18 -> 26. Then his (05:5x): "can we make the pips recognize the icons underneath so
+  -- they arent floating abnormally high otherwise?": the height is measured on every pass (P.place, below)
+  local CP_K, CP_STEP = 1.95, 30
+  local P = { BASE = 10, CLEAR = 8, FALLBACK = 26 }   -- the pips' height over the nameplate (P.place)
   local CP_SIZE = 12 * CP_K
   local PIP_RAMP = { { 1, 0.85, 0.2 }, { 1, 0.68, 0.15 }, { 1, 0.52, 0.1 }, { 1, 0.36, 0.1 }, { 0.9, 0.07, 0.07 } }
   local BUILDERS = { ["Claw"] = true, ["Shred"] = true, ["Rake"] = true, ["Ravage"] = true, ["Pounce"] = true }
@@ -5986,6 +7903,80 @@ do
     end
   end
   pips:Hide()
+
+  -- 2026-12-18 [B], his (05:5x): "can we make the pips recognize the icons underneath so they arent floating abnormally
+  -- high otherwise?". So the pips sit P.BASE (10, their height until 12-18) over a bare nameplate, and P.CLEAR over the
+  -- highest auras on it. Where a nameplate draws its auras: Threat Plates' AuraContainers (plate.TPFrame.widgets.Auras:
+  -- Buffs, Debuffs, CrowdControl; the game sizes each to its icons, an empty one to its few px of padding; his
+  -- nameplates) and Blizzard's own lists (plate.UnitFrame.AurasFrame, an icon per child). P.CLEAR is 8: Threat Plates'
+  -- duration numbers stand 6 px over their icon (its default: TOPRIGHT, +6), +2 clear.
+  -- A read the game answers with a secret, or refuses (a hostile mob's auras can be secret), makes the pass blind: the
+  -- pips then hang P.CLEAR over the aura frame that was highest at the last plain read (the game keeps it sized in
+  -- combat too, so they follow its icons); with none yet, P.FALLBACK (26, the fixed height that cleared his at 05:4x).
+  P.TP = { "BuffsAuraContainer", "DebuffsAuraContainer", "CrowdControlAuraContainer" }
+  P.BZ = { "DebuffListFrame", "BuffListFrame" }
+  -- a region's top (screen pixels) and height (its own units); false while it isn't drawn; nil when the game won't say
+  function P.read(f)
+    local v, t, h, s
+    local ok = pcall(function()
+      v = f:IsVisible()
+      if v then t, h, s = f:GetTop(), f:GetHeight(), f:GetEffectiveScale() end
+    end)
+    if not ok or secret(v) then return nil end
+    if not v then return false end
+    t, h, s = plain(t), plain(h), plain(s)
+    if not (t and h and s) then return nil end
+    return t * s, h
+  end
+  -- what to measure on a plate, each { region, key }: a Threat Plates container itself (its icons are the game's own
+  -- buttons, closed to add-ons while auras are secret), a Blizzard list by its icons (an empty list keeps its height)
+  function P.frames(plate)
+    local out = {}
+    pcall(function()
+      local w = plate.TPFrame and plate.TPFrame.widgets and plate.TPFrame.widgets.Auras
+      for _, k in ipairs(w and P.TP or {}) do if w[k] then out[#out + 1] = { w[k], "tp " .. k } end end
+      local a = plate.UnitFrame and plate.UnitFrame.AurasFrame
+      for _, k in ipairs(a and P.BZ or {}) do
+        local list = a[k]
+        for _, c in ipairs(list and { list:GetChildren() } or {}) do out[#out + 1] = { c, "bz " .. k } end
+      end
+    end)
+    return out
+  end
+  -- a key's frame on this plate (a Blizzard list for any of its icons)
+  function P.byKey(plate, key)
+    local f
+    pcall(function()
+      local src, k = key:match("^(%a+) (%a+)$")
+      if src == "tp" then f = plate.TPFrame.widgets.Auras[k] else f = plate.UnitFrame.AurasFrame[k] end
+    end)
+    return f
+  end
+  function P.place(plate)
+    pips:ClearAllPoints()
+    local top = P.read(plate)
+    local high, key, blind = nil, nil, (not top) and "plate unread" or nil
+    if not blind then
+      for _, e in ipairs(P.frames(plate)) do
+        local t, h = P.read(e[1])
+        if t == nil then blind = "auras unread"; break end
+        if t and h > 10 and (not high or t > high) then high, key = t, e[2] end   -- 10: over an empty one's padding
+      end
+    end
+    if not blind then
+      if key then P.last = key end
+      local s = 1
+      pcall(function() s = plain(pips:GetEffectiveScale()) or 1 end)
+      local rise = P.BASE
+      if high then rise = math.max(rise, (high - top) / s + P.CLEAR) end
+      pips:SetPoint("BOTTOM", plate, "TOP", 0, rise)
+      return
+    end
+    local f = P.last and P.byKey(plate, P.last)
+    if f and pcall(pips.SetPoint, pips, "BOTTOM", f, "TOP", 0, P.CLEAR) then return end
+    pips:ClearAllPoints()
+    pips:SetPoint("BOTTOM", plate, "TOP", 0, P.FALLBACK)
+  end
 
   local owner, ownerToken, ownerAt   -- the mob's GUID, or its nameplate unit where GUIDs are secret
   local function targetGUID()
@@ -6036,8 +8027,7 @@ do
     if not n or n <= 0 then pips:Hide(); return end
     local plate = ownerPlate()
     if not plate then pips:Hide(); return end
-    pips:ClearAllPoints()
-    pips:SetPoint("BOTTOM", plate, "TOP", 0, PIP_RISE)
+    P.place(plate)
     local c = PIP_RAMP[math.min(5, n)]
     for i = 1, 5 do
       local g = pips.gems[i]

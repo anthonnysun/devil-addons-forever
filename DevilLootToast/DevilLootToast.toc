@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: |cFFB880FFDevilLootToast|r |cff888888(Feed de Loot com Fade)|r
+## Notes: Cards minimalistas com fade mostrando cada item looteado e seu valor (Vendor, Auction House, Desencantar ou Melhor) via Auctionator. /dlt para configurar.
+## Author: anthonnysun
+## Version: 1.0.1
+## OptionalDeps: Auctionator
+## SavedVariables: DevilLootToastDB
+
+DevilLootToast.lua

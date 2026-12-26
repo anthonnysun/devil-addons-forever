@@ -2,7 +2,7 @@ local ADDON_NAME, DA = ...
 DA = DA or {}
 _G.DevilAura = DA
 
-DA.VERSION = "1.4.0"
+DA.VERSION = "1.4.2"
 DA.MEDIA = "Interface\\AddOns\\" .. (ADDON_NAME or "DevilAura") .. "\\Media\\Textures\\"
 DA.unlocked = false
 DA.testUntil = 0
@@ -519,30 +519,79 @@ local function ensureWidgets()
     end
 end
 
-local function scanUnitForMatchingAuras(unit, anySoFar)
+local isSecret = issecretvalue or function() return false end
+
+local function plain(v)
+    if v == nil or isSecret(v) then return nil end
+    return v
+end
+
+local function aurasHidden()
+    local h
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        pcall(function() h = plain(C_Secrets.ShouldAurasBeSecret()) end)
+    end
+    if h ~= nil then return h end
+    return (InCombatLockdown and InCombatLockdown()) and true or false
+end
+
+local function resolveSpellName(spellID)
+    local id = plain(spellID)
+    if not id then return nil end
+    local n
+    if C_Spell and C_Spell.GetSpellName then
+        pcall(function() n = plain(C_Spell.GetSpellName(id)) end)
+    end
+    if not n and GetSpellInfo then
+        pcall(function() n = plain(GetSpellInfo(id)) end)
+    end
+    return n
+end
+
+local function findTrackedByName(name)
+    name = plain(name)
+    if type(name) ~= "string" then return nil end
+    return nameToTrack[name:lower()]
+end
+
+local learnedDur = {}
+
+local function scanUnitForMatchingAuras(unit, foundMap, anySoFar)
     if not UnitExists or not UnitExists(unit) then return anySoFar end
     local db = DevilAuraDB
     local any = anySoFar
+    local now = GetTime()
 
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
             local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
-            if not ok or not aura then break end
-            local tr = aura.name and nameToTrack[aura.name:lower()]
+            if not ok or type(aura) ~= "table" then break end
+
+            local aName = plain(aura.name)
+            local tr = findTrackedByName(aName)
+            if not tr then
+                local spName = resolveSpellName(aura.spellId)
+                tr = findTrackedByName(spName)
+            end
+
             if tr and db.enabled[tr.id] then
                 local cfg = DA:GetAuraCfg(tr.id)
                 if cfg.unit == unit then
-                    local isMine = (aura.sourceUnit == "player") or (aura.isFromPlayerOrPlayerPet == true)
-                    if not cfg.mineOnly or isMine or aura.sourceUnit == nil then
-                        local dur = aura.duration or 0
-                        local exp = aura.expirationTime or 0
-                        if dur > 0 and exp > 0 then
+                    local src = plain(aura.sourceUnit)
+                    local fromPlayer = plain(aura.isFromPlayerOrPlayerPet)
+                    local isMine = (src == "player") or (fromPlayer == true)
+                    if not cfg.mineOnly or isMine or src == nil then
+                        local dur = plain(aura.duration)
+                        local exp = plain(aura.expirationTime)
+                        if dur and exp and dur > 0 and exp > now then
                             local c = activeCache[tr.id]
-                            if not c.active or exp > c.expirationTime then
+                            if not foundMap[tr.id] or exp > c.expirationTime then
                                 c.active = true
-                                c.icon = aura.icon or tr.fallbackIcon
+                                c.icon = plain(aura.icon) or c.icon or tr.fallbackIcon
                                 c.duration = dur
                                 c.expirationTime = exp
+                                learnedDur[tr.id] = dur
+                                foundMap[tr.id] = true
                                 any = true
                             end
                         end
@@ -552,19 +601,26 @@ local function scanUnitForMatchingAuras(unit, anySoFar)
         end
     elseif UnitBuff then
         for i = 1, 40 do
-            local name, icon, _, _, dur, exp, source = UnitBuff(unit, i)
+            local ok, name, icon, _, _, dur, exp, source = pcall(UnitBuff, unit, i)
+            if not ok then break end
+            name = plain(name)
             if not name then break end
-            local tr = nameToTrack[name:lower()]
+            local tr = findTrackedByName(name)
             if tr and db.enabled[tr.id] then
                 local cfg = DA:GetAuraCfg(tr.id)
+                source = plain(source)
                 if cfg.unit == unit and (not cfg.mineOnly or source == "player" or source == nil) then
-                    if dur and dur > 0 and exp and exp > 0 then
+                    dur = plain(dur)
+                    exp = plain(exp)
+                    if dur and exp and dur > 0 and exp > now then
                         local c = activeCache[tr.id]
-                        if not c.active or exp > c.expirationTime then
+                        if not foundMap[tr.id] or exp > c.expirationTime then
                             c.active = true
-                            c.icon = icon or tr.fallbackIcon
+                            c.icon = plain(icon) or c.icon or tr.fallbackIcon
                             c.duration = dur
                             c.expirationTime = exp
+                            learnedDur[tr.id] = dur
+                            foundMap[tr.id] = true
                             any = true
                         end
                     end
@@ -576,19 +632,105 @@ local function scanUnitForMatchingAuras(unit, anySoFar)
     return any
 end
 
+local foundScratch = {}
+
 local function refreshAuraCache()
-    for _, c in pairs(activeCache) do
-        c.active = false
-        c.expirationTime = 0
-        c.duration = 0
+    local hidden = aurasHidden()
+    local now = GetTime()
+
+    for k in pairs(foundScratch) do
+        foundScratch[k] = nil
     end
 
     local any = false
-    any = scanUnitForMatchingAuras("player", any)
-    any = scanUnitForMatchingAuras("target", any)
-    any = scanUnitForMatchingAuras("focus", any)
+    any = scanUnitForMatchingAuras("player", foundScratch, any)
+    any = scanUnitForMatchingAuras("target", foundScratch, any)
+    any = scanUnitForMatchingAuras("focus", foundScratch, any)
+
+    for id, c in pairs(activeCache) do
+        if not foundScratch[id] then
+            if hidden and c.active and c.expirationTime > now then
+                -- Em combate no Forever as auras ficam secretas; mantem o timer em memoria
+                -- ate expirar ou sair de combate (onde sera re-sincronizado de verdade).
+                any = true
+            else
+                c.active = false
+                c.expirationTime = 0
+                c.duration = 0
+            end
+        end
+    end
 
     hasAnyActive = any
+    DA:EnsureUpdaterRunning()
+end
+
+local pendingCastTarget = {}
+
+local function shortUnitName(name)
+    name = plain(name)
+    if type(name) ~= "string" then return nil end
+    local stripped = name:match("^([^%-]+)") or name
+    return stripped:lower()
+end
+
+local function castMatchesConfiguredUnit(sentTarget, cfgUnit)
+    if sentTarget ~= nil then
+        local targetKey = shortUnitName(sentTarget)
+        if cfgUnit == "player" then
+            if targetKey == "" then return true end
+            local myName = shortUnitName(UnitName and UnitName("player"))
+            return myName ~= nil and targetKey == myName
+        else
+            if not UnitExists or not UnitExists(cfgUnit) then return false end
+            local uName = shortUnitName(UnitName and UnitName(cfgUnit))
+            return uName ~= nil and targetKey == uName
+        end
+    end
+
+    -- Fallback se o cliente ocultar o nome do alvo no UNIT_SPELLCAST_SENT
+    if cfgUnit == "player" then
+        if UnitExists and UnitExists("target")
+            and UnitIsUnit and not UnitIsUnit("target", "player")
+            and UnitIsFriend and UnitIsFriend("player", "target") then
+            return false
+        end
+        return true
+    end
+    return UnitExists and UnitExists(cfgUnit)
+end
+
+local function onPlayerSpellCast(spellID, castGUID)
+    local guid = plain(castGUID)
+    local sentTarget = guid and pendingCastTarget[guid] or nil
+    if guid then pendingCastTarget[guid] = nil end
+
+    if not DevilAuraDB then return end
+    local name = resolveSpellName(spellID)
+    local tr = findTrackedByName(name)
+    if not tr or not DevilAuraDB.enabled[tr.id] then return end
+
+    -- Só cria/renova o timer por cast quando as auras estao ocultas (em combate).
+    -- Fora de combate o UNIT_AURA traz o tempo exato do servidor.
+    if not aurasHidden() then return end
+
+    local cfg = DA:GetAuraCfg(tr.id)
+    local targetUnit = cfg.unit or "player"
+    if not castMatchesConfiguredUnit(sentTarget, targetUnit) then
+        return
+    end
+
+    local dur = learnedDur[tr.id] or tr.fakeDur or 12
+    local c = activeCache[tr.id]
+    if not c then
+        c = { active = false, icon = tr.fallbackIcon, duration = 0, expirationTime = 0 }
+        activeCache[tr.id] = c
+    end
+    c.active = true
+    c.icon = c.icon or tr.fallbackIcon
+    c.duration = dur
+    c.expirationTime = GetTime() + dur
+    hasAnyActive = true
     DA:EnsureUpdaterRunning()
 end
 
@@ -971,14 +1113,46 @@ local function initAddon()
     local auraEvt = CreateFrame("Frame")
     if auraEvt.RegisterUnitEvent then
         auraEvt:RegisterUnitEvent("UNIT_AURA", "player", "target", "focus")
+        auraEvt:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
+        auraEvt:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+        auraEvt:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
+        auraEvt:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
     else
         auraEvt:RegisterEvent("UNIT_AURA")
+        auraEvt:RegisterEvent("UNIT_SPELLCAST_SENT")
+        auraEvt:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+        auraEvt:RegisterEvent("UNIT_SPELLCAST_FAILED")
+        auraEvt:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
     end
     auraEvt:RegisterEvent("PLAYER_TARGET_CHANGED")
     auraEvt:RegisterEvent("PLAYER_FOCUS_CHANGED")
     auraEvt:RegisterEvent("PLAYER_ENTERING_WORLD")
-    auraEvt:SetScript("OnEvent", function(_, event, unit)
-        if event == "UNIT_AURA" and unit and unit ~= "player" and unit ~= "target" and unit ~= "focus" then return end
+    auraEvt:RegisterEvent("PLAYER_REGEN_DISABLED")
+    auraEvt:RegisterEvent("PLAYER_REGEN_ENABLED")
+    auraEvt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+        if event == "UNIT_SPELLCAST_SENT" then
+            if arg1 == "player" then
+                local guid = plain(arg3)
+                local target = plain(arg2)
+                if guid and type(target) == "string" then
+                    pendingCastTarget[guid] = target
+                end
+            end
+            return
+        elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+            if arg1 == "player" then
+                local guid = plain(arg2)
+                if guid then pendingCastTarget[guid] = nil end
+            end
+            return
+        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+            if arg1 == "player" then
+                onPlayerSpellCast(arg3, arg2)
+                updateVisuals()
+            end
+            return
+        end
+        if event == "UNIT_AURA" and arg1 and arg1 ~= "player" and arg1 ~= "target" and arg1 ~= "focus" then return end
         refreshAuraCache()
         updateVisuals()
     end)

@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: |cFFB880FFDevilBagValue|r |cff888888(Valor da Bag - Auctionator)|r
+## Notes: Lista todos os itens da sua bag com precos do ultimo scan do Auctionator, checkboxes para incluir/remover do total e acoplamento automatico na bag (Baganator ou Blizzard).
+## Author: anthonnysun
+## Version: 1.2.0
+## OptionalDeps: Auctionator, Baganator
+## SavedVariables: DevilBagValueDB
+
+DevilBagValue.lua

@@ -1,42 +1,53 @@
--- DevilHUD: Action bar mode (2.5.0).
+-- DevilHUD: Action bar mode. Built by ClassHUD\dev\build.py from src\bar.lua as DevilHUD_Bar.lua.
 --
--- A player's ask (2026-11-12): "is it possible to add keybindings to the addon like in the normal bars?" His idea:
--- "would it be possible to integrate it as a bartender mode? it would be a 1 button click to switch it over with a
--- confirmation window", then "yes build it". Off by default: the HUD stays a display that lets clicks through.
+-- F (2026-12-18 [B]), his: "yes we should just have action bar mode be available across all versions. its just an
+-- option" (12-16), then "yes lets see F as you propose" (12-18). DevilHUD 2.5.0's DevilHUD_Bar.lua, ported into Class
+-- HUD's source so every HUD built from it has it: off by default, the menu's box or /devilhud bars on|off (reloads).
+-- DevilHUD's own story (a player's ask for keys "like in the normal bars", his "a 1 button click to switch it over
+-- with a confirmation window") is in DevilHUD_Bar.lua; this file is that one with three changes:
+--   1. Every row is buttons, the utility row too: DevilHUDBarT1.., DevilHUDBarB1.., DevilHUDBarU1.. (Bindings.xml, written
+--      by build.py, lists them in Options > Keybindings > DevilHUD).
+--   2. A key belongs to a SLOT, Blizzard's way (F's pick, approved with the plan): "Top row, slot 3" casts whatever
+--      sits in slot 3, and an empty slot does nothing. DevilHUD's went by the icon's place in its row's list, which
+--      since BUILD SLOTS (2026-12-17) isn't always its slot. An icon standing alone (S.float) keeps its slot in its
+--      row, so its slot's button stands where it does.
+--   3. Only the druid pages (by form, as DevilHUD). The other classes' HUD follows the spec, which the game won't let
+--      change in combat: one page, the spec you're in, laid out again whenever it changes out of combat.
+--   4. (12-18 to 12-24 it could borrow the main bar's keys for the top row; out, never released. His, 2026-12-24: "we can make them
+--      clickable or make those slots defined and keybindable but thats the extent".) A slot's keys are its own.
 --
--- How it works. Each icon place on the HUD gets a secure cast button: 12 on the top row (DevilHUDBarT1..12), 14 on
--- the bottom row (DevilHUDBarB1..14). Bindings.xml lists them in Options > Keybindings > DevilHUD, as Easy
--- Disenchant 1.4.0 does on Forever; a key reaches its button even while the button is hidden. A button casts
--- whatever icon sits in its place in the form you're in, the way a druid's action bar pages with the form.
---
--- The game lets no add-on move, show, hide or re-arm a cast button in combat. So out of combat this file lays the
--- HUD out once for every form it can be in (the HUD's own update, with hud.bmForce naming the form), keeps each
--- form's icons and places, and writes them on the buttons. In combat a state driver on the form, run by the game,
--- hands each button its form's spell, place and size (the APPLY snippet below). The HUD's icons sit on their
--- buttons (layoutRow anchors icon i to button i), so a form change in combat moves both together, and each form's
--- icon list is kept as it was set (an icon that would drop out, a potion used up, stays in its place, dimmed).
--- Anything that changes the layout out of combat lays it all out again a moment later.
+-- How it works (DevilHUD's): the game lets no add-on move, show, hide or re-arm a cast button in combat. So out of
+-- combat this file lays the HUD out once for every page it can show (the HUD's own update, with hud.bmForce naming the
+-- page), keeps each page's icons and places, and writes them on the buttons. In combat a state driver run by the game
+-- hands each button its page's macro, place and size (APPLY). The HUD's icons sit on their buttons (layoutRow anchors
+-- each icon to its slot's button), so a page change in combat moves both together, and each page's icons are kept as
+-- they were set (one that would drop out, a potion used up, stays in its place, dimmed). Anything that changes the
+-- layout out of combat lays it all out again a moment later.
 
-local hud = _G.DevilHUDFrame
-if not hud then return end
+local hud = _G["DevilHUDFrame"]
+if not hud then return end   -- Class HUD stepped aside (the class's own HUD is loaded), or no file for this class
 
 local B = { snap = {}, dirty = true, dirtyAt = 0 }
 hud.bar = B
 
-local NTOP, NBOT = 12, 14   -- MAXSLOTS and #rowSlots in DevilHUD.lua; Bindings.xml lists the same 26
-local MODE_KEYS = { "cat", "bear", "healer", "level", "balance" }
--- Form IDs by the form's spell (Forever's SpellEffect, aura 36, build 1.60.1.70888). A form whose spell isn't here
+-- The rows, in button order: piece, the letter in the buttons' names, the most slots any class has there (the names
+-- the Keybindings page shows; Bindings.xml lists this add-on's own counts). A class with fewer frames makes fewer
+-- buttons.
+local ROWS = { { "top", "T", 16 }, { "bottom", "B", 14 }, { "util", "U", 14 } }
+-- Druid forms by the form's spell (Forever's SpellEffect, aura 36, build 1.60.1.70888). A form whose spell isn't here
 -- is learned the first time you're in it (B.learnForm).
 local FORM_ID = { [768] = 1, [5487] = 5, [426694] = 5, [9634] = 8, [24858] = 31, [783] = 3, [1066] = 4, [775] = 2, [439733] = 2 }
-local NOCAST = { icd = true, stacks = true, castproc = true }   -- Omen's cooldown, Eclipse, Nature's Grace: nothing to cast
+-- Nothing to cast: Omen's cooldown, Eclipse and the other stack counters, Nature's Grace, a shaman's totem slot (it
+-- shows whichever totem of its element is down)
+local NOCAST = { icd = true, stacks = true, castproc = true, totem = true }
 
 local function T(s) return hud.LOC.T(s) end
 
--- The restricted snippet: run by the game on a form change or combat change (and by this file out of combat). It
--- hands every button its spell, place and size for the HUD mode of the form you're in. A button shows (and takes
--- the mouse) when the HUD is locked, not in Edit mode, shown in this form, and in combat or with Show HUD always on.
+-- The restricted snippet: run by the game on a page change or combat change (and by this file out of combat). It
+-- hands every button its macro, place and size for the page you're on. A button shows (and takes the mouse) when the
+-- HUD is locked, not in Edit mode, shown on this page, and in combat or with Show HUD always on.
 local APPLY = [[
-  local m = self:GetAttribute("state-hudform") or "level"
+  local m = self:GetAttribute("state-hudform") or "none"
   local vis = self:GetAttribute("mouse") and self:GetAttribute("show-" .. m)
     and (self:GetAttribute("state-hudcombat") == "1" or self:GetAttribute("always"))
   for i = 1, self:GetAttribute("nbtn") or 0 do
@@ -58,11 +69,41 @@ local APPLY = [[
 B.APPLY = APPLY
 
 local function keyOf(d) return hud.iconKey and hud.iconKey(d) or d end
-local function copy(t) local c = {} for i, v in ipairs(t) do c[i] = v end return c end
+-- a row's list carries each icon's slot (.pos) and the row's number of slots (.count): kept, compared and put back with
+-- the icons, so a kept page lays its icons out where its buttons were placed, and an icon moved to another slot counts
+-- as a change
+local function copy(t)
+  local c = {}
+  for i, v in ipairs(t or {}) do c[i] = v end
+  if t and t.pos then c.pos = {} for i, v in pairs(t.pos) do c.pos[i] = v end end
+  c.count = t and t.count
+  return c
+end
 local function same(a, b)
-  if #a ~= #b then return false end
-  for i = 1, #a do if keyOf(a[i]) ~= keyOf(b[i]) then return false end end
+  if #a ~= #b or a.count ~= b.count then return false end
+  for i = 1, #a do
+    if keyOf(a[i]) ~= keyOf(b[i]) or (a.pos and a.pos[i]) ~= (b.pos and b.pos[i]) then return false end
+  end
   return true
+end
+local function putBack(dst, src)
+  wipe(dst)
+  for i, d in ipairs(src) do dst[i] = d end
+  if src.pos then dst.pos = {} for i, v in pairs(src.pos) do dst.pos[i] = v end end
+  dst.count = src.count
+end
+-- the place in a row's list of the icon at a slot (a list without slots: the slot is the place)
+local function at(list, slot)
+  if not list then return nil end
+  if not list.pos then return list[slot] and slot or nil end
+  for i = 1, #list do if list.pos[i] == slot then return i end end
+  return nil
+end
+local function frames(row)
+  local s, r, u = hud.slotFrames()
+  if row == "top" then return s end
+  if row == "bottom" then return r end
+  return u or {}
 end
 
 function B.on()
@@ -79,7 +120,7 @@ function B.mark()
 end
 
 ---------------------------------------------------------------------------------------------
--- The buttons.
+-- The buttons: one per slot, the top row's first, then the bottom row's, then the utility row's.
 ---------------------------------------------------------------------------------------------
 function B.build()
   if B.built or InCombatLockdown() then return end
@@ -88,30 +129,35 @@ function B.build()
   h:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
   h:SetFrameStrata(hud:GetFrameStrata() or "MEDIUM")
   h:SetFrameLevel((hud:GetFrameLevel() or 1) + 30)   -- above the icons and their frames, so the mouse finds the buttons
-  B.header, B.buttons = h, {}
-  for i = 1, NTOP + NBOT do
-    local top = i <= NTOP
-    local idx = top and i or i - NTOP
-    local b = CreateFrame("Button", (top and "DevilHUDBarT" or "DevilHUDBarB") .. idx, h, "SecureActionButtonTemplate")
-    b:SetSize(top and 34 or 26, top and 34 or 26)
-    b:SetAttribute("type", "macro")
-    -- both halves: the client runs the action on the half its ActionButtonUseKeyDown setting picks (Easy Disenchant)
-    b:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
-    b.hl = b:CreateTexture(nil, "HIGHLIGHT")
-    b.hl:SetAllPoints()
-    b.hl:SetColorTexture(1, 1, 1, 0.18)
-    b:SetScript("OnEnter", B.tip)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    b.top, b.idx = top, idx
-    b:Hide()
-    if h.SetFrameRef then h:SetFrameRef("b" .. i, b) else SecureHandlerSetFrameRef(h, "b" .. i, b) end
-    B.buttons[i] = b
+  B.header, B.buttons, B.index = h, {}, {}
+  for _, r in ipairs(ROWS) do
+    local list = (r[1] ~= "util" or not hud.noUtil) and frames(r[1]) or {}   -- the druid has no utility row
+    for slot = 1, math.min(#list, r[3]) do
+      local size = list[slot].size or 26
+      local b = CreateFrame("Button", "DevilHUDBar" .. r[2] .. slot, h, "SecureActionButtonTemplate")
+      b:SetSize(size, size)
+      b:SetAttribute("type", "macro")
+      -- both halves: the client runs the action on the half its ActionButtonUseKeyDown setting picks (Easy Disenchant)
+      -- the right button too, 2026-12-22: "action bar mode makes the hud icons behave like an action bar" (the game's own line)
+      b:RegisterForClicks("AnyUp", "LeftButtonDown", "RightButtonDown")
+      b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+      b.hl:SetAllPoints()
+      b.hl:SetColorTexture(1, 1, 1, 0.18)
+      b:SetScript("OnEnter", B.tip)
+      b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      b.row, b.slot = r[1], slot
+      b:Hide()
+      local n = #B.buttons + 1
+      if h.SetFrameRef then h:SetFrameRef("b" .. n, b) else SecureHandlerSetFrameRef(h, "b" .. n, b) end
+      B.buttons[n] = b
+      B.index[r[1] .. slot] = n
+    end
   end
-  h:SetAttribute("nbtn", NTOP + NBOT)
+  h:SetAttribute("nbtn", #B.buttons)
   h:SetAttribute("_onstate-hudform", APPLY)
   h:SetAttribute("_onstate-hudcombat", APPLY)
   RegisterStateDriver(h, "hudcombat", "[combat] 1; 0")
-  -- A form change reaching the buttons: the HUD's icons go back onto them (the HUD may have laid its rows first).
+  -- A page change reaching the buttons: the HUD's icons go back onto them (the HUD may have laid its rows first).
   -- Watched from a plain frame of our own, not hooked on the header: a hook would run inside the game's state
   -- driver pass, which also pages Blizzard's own bars in combat.
   B.watcher = CreateFrame("Frame")
@@ -121,20 +167,16 @@ function B.build()
       B.lastState = st
       if hud.relayRows then hud.relayRows() end
     end
-    B.follow()   -- 2.5.7: the buttons follow the HUD while it is dragged
+    B.follow()   -- DevilHUD 2.5.7: the buttons follow the HUD while it is dragged
   end)
   B.built = true
   B.mark()
 end
 
--- 2.5.7 (2026-12-08 [B]): the rows follow a drag. His report, Action bar mode with the HUD unlocked: "the action bars
--- (top and bottom rows of icons) do not move with the container until the container is placed ... the bars are
--- sticky". The buttons sit on the header at the places the last capture worked out from the HUD's position (the
--- snapshot's hx, hy), and the HUD's icons hang on the buttons. So wherever the HUD stands now (dragged, or dropped and
--- waiting for the capture at its new place), the header is moved by the difference, out of combat, and the buttons and
--- icons go with it; the capture at the new place brings the difference back to 0. The game lets nothing move the
--- header in combat: there the rows wait for the capture after the fight, as before.
--- The HUD's centre from the screen's centre, in the HUD's own units (applyPosition's hud.bmX, hud.bmY at rest).
+-- DevilHUD 2.5.7 (2026-12-08 [B]): the rows follow a drag. The buttons sit on the header at the places the last
+-- capture worked out from the HUD's position (the snapshot's hx, hy), and the HUD's icons hang on the buttons. So
+-- wherever the HUD stands now, the header is moved by the difference, out of combat, and the buttons and icons go with
+-- it; the capture at the new place brings the difference back to 0. In combat the rows wait for the capture after.
 function B.hudXY()
   local cx, cy = hud:GetCenter()
   local ux, uy = UIParent:GetCenter()
@@ -150,7 +192,7 @@ function B.follow()
   local ox, oy = 0, 0
   if e and e.hx and e.hy and e.scale == db.scale then
     local x, y = B.hudXY()
-    if x then ox, oy = x - e.hx, y - e.hy end
+    if x then ox, oy = x - e.hx, y - (hud.held and hud.held() or 0) - e.hy end   -- (Centered UI's lift for a form isn't a move)
   end
   if math.abs(ox) < 0.01 then ox = 0 end                    -- at rest the two agree but for rounding
   if math.abs(oy) < 0.01 then oy = 0 end
@@ -160,7 +202,7 @@ function B.follow()
   h:SetPoint("CENTER", UIParent, "CENTER", ox, oy)
 end
 
--- out of combat: the snippet run now, for the form you're in
+-- out of combat: the snippet run now, for the page you're on
 function B.apply()
   local h = B.header
   if not h or InCombatLockdown() then return end
@@ -169,10 +211,13 @@ end
 
 ---------------------------------------------------------------------------------------------
 -- What a button casts. A spell from your spellbook by its name in the game's language (the highest rank, as a
--- macro's /cast does); a consumable by the best one you carry; nothing for the trackers that aren't spells.
+-- macro's /cast does); a consumable by the best one you carry; nothing for the trackers that aren't spells. F step 2:
+-- an item put in a slot is a consumable slot of one ID ("/use item:<ID>"); a macro runs its own text, as read when the
+-- page was laid out (a macro changed out of combat lays it out again: UPDATE_MACROS).
 ---------------------------------------------------------------------------------------------
 function B.macro(def)
   if not def or NOCAST[def.kind] or def.ccIcon then return nil end
+  if def.kind == "macro" then return hud.macroBody(def) end
   if def.kind == "item" then
     local best
     pcall(function() local _, b = hud.itemInfo(def); best = b end)
@@ -184,7 +229,8 @@ function B.macro(def)
 end
 
 ---------------------------------------------------------------------------------------------
--- Forms. The state driver names the HUD mode of each form you know, by its place on the stance bar ([form:N]).
+-- Pages. The druid's: the HUD mode of each form you know, by its place on the stance bar ([form:N]). Everyone
+-- else's: the one page, the spec you're in.
 ---------------------------------------------------------------------------------------------
 local function formSpell(i)
   local sid
@@ -194,6 +240,10 @@ local function formSpell(i)
 end
 
 function B.formDriver()
+  if not hud.barPaged then
+    local m = hud.liveMode()
+    return m, { m }, { [0] = m }
+  end
   local db = hud.getDB()
   local parts, modes, seen, byIndex = {}, {}, {}, {}
   local function add(m) if not seen[m] then seen[m] = true; modes[#modes + 1] = m end end
@@ -216,6 +266,7 @@ end
 
 -- In a form whose spell this file didn't know (or knew wrong): remember its ID for the driver.
 function B.learnForm()
+  if not hud.barPaged then return end
   pcall(function()
     local i = GetShapeshiftForm and GetShapeshiftForm() or 0
     if not i or i == 0 then return end
@@ -231,13 +282,12 @@ function B.learnForm()
 end
 
 ---------------------------------------------------------------------------------------------
--- Laying it out: every form in turn, out of combat, then the buttons armed and the HUD put back on its own form.
+-- Laying it out: every page in turn, out of combat, then the buttons armed and the HUD put back on its own page.
 ---------------------------------------------------------------------------------------------
 function B.capture()
   local db = hud.getDB()
   if not (db and db.barMode and db.shown ~= false and B.built) or InCombatLockdown() or B.normal() then return false end
   local driver, modes, byIndex = B.formDriver()
-  local slots, rowSlots = hud.slotFrames()
   local snap = {}
   B.capturing, B.snapNew = true, {}
   local ok, err = pcall(function()
@@ -246,20 +296,21 @@ function B.capture()
       hud.rebuild()
       local e = B.snapNew[m]
       if e then
-        -- 2026-12-07 [B]: the HUD's top as drawn: Compact and Vertical spacing shrink it round its centre by
-        -- squeezeGive (his: "a double compact" in Action bar mode, with Compact on)
-        local cx, top = hud.bmX or 0, (hud.bmY or 0) + ((hud.bmH or 0) - (hud.squeezeGive or 0)) / 2   -- the rows hang from the HUD's top
-        e.pts, e.hx, e.hy, e.scale = {}, hud.bmX, hud.bmY, db.scale
-        for i, b in ipairs(B.buttons) do
-          local s = b.top and slots[b.idx] or rowSlots[b.idx]
-          local list = b.top and e.top or e.bot
-          if list[b.idx] and s and s.bmA then
+        -- the HUD's top as drawn: Compact and Vertical spacing shrink it round its centre by squeezeGive
+        local cx, top = hud.bmX or 0, (hud.bmY or 0) + ((hud.nativeH or 0) - (hud.squeezeGive or 0)) / 2   -- the rows hang from the HUD's top
+        e.pts, e.defs, e.hx, e.hy, e.scale = {}, {}, hud.bmX, hud.bmRest, db.scale
+        for n, b in ipairs(B.buttons) do
+          local list = e[b.row]
+          local i = at(list, b.slot)
+          local s = i and frames(b.row)[i]
+          if s and s.bmA then
             local size = s.size
             local x, y = cx + s.bmX, top + s.bmY
             if s.bmA == "TOPLEFT" then x, y = x + size / 2, y - size / 2 end
-            e.pts[i] = { x, y, size }
+            e.pts[n], e.defs[n] = { x, y, size }, list[i]
           end
         end
+        e.box = hud.setups and hud.setups.measure()   -- the rows' own places on this page (src\setups.lua)
         snap[m] = e
       end
     end
@@ -267,7 +318,7 @@ function B.capture()
   hud.bmForce = nil
   B.capturing, B.snapNew = false, nil
   if not ok then
-    -- the HUD back on its own form; no retry until something changes again (an error here would repeat)
+    -- the HUD back on its own page; no retry until something changes again (an error here would repeat)
     B.final = true
     hud.rebuild()
     B.final = false
@@ -276,14 +327,15 @@ function B.capture()
     return false
   end
   B.snap = snap
-  for i, b in ipairs(B.buttons) do
-    for _, m in ipairs(MODE_KEYS) do
+  local all = hud.modeList()
+  for n, b in ipairs(B.buttons) do
+    for _, m in ipairs(all) do
       local e = snap[m]
-      local p = e and e.pts[i]
+      local p = e and e.pts[n]
       b:SetAttribute("x-" .. m, p and p[1] or nil)
       b:SetAttribute("y-" .. m, p and p[2] or nil)
       b:SetAttribute("s-" .. m, p and p[3] or nil)
-      b:SetAttribute("m-" .. m, p and B.macro((b.top and e.top or e.bot)[b.idx]) or nil)
+      b:SetAttribute("m-" .. m, p and B.macro(e.defs[n]) or nil)
     end
   end
   if driver ~= B.driver then
@@ -294,57 +346,70 @@ function B.capture()
   B.indexMode = byIndex
   B.captured = true
   B.dirty = false
-  B.follow()   -- 2.5.7: the header back on the centre with the new places, before they are applied
+  B.follow()   -- the header back on the centre with the new places, before they are applied
   B.sync(true)
-  -- the HUD back on its own form, its icons now on their buttons
+  -- the HUD back on its own page, its icons now on their buttons
   B.final = true
   hud.rebuild()
   B.final = false
   B.keys()
+  if hud.setups then hud.setups.follow() end   -- Centered UI: the bars around the rows go where the rows are now
   return true
 end
 
 ---------------------------------------------------------------------------------------------
--- Hooks from DevilHUD.lua.
+-- Hooks from the main file.
 ---------------------------------------------------------------------------------------------
--- buildSlots, once a form's icons are known: kept while laying out; otherwise swapped for the kept list, and a
--- difference out of combat lays everything out again.
-function B.lists(m, top, bot)
+-- buildSlots, once a page's icons are known: kept while laying out; otherwise swapped for the kept list, and a
+-- difference out of combat lays everything out again. A page not laid out yet (the spec just changed) asks for it.
+function B.lists(m, top, bot, util)
   if B.capturing then
-    B.snapNew[m] = { top = copy(top), bot = copy(bot) }
+    B.snapNew[m] = { top = copy(top), bottom = copy(bot), util = copy(util) }
     return
   end
-  local e = B.active() and not B.normal() and B.snap[m]
-  if not e then return end
-  if not (same(top, e.top) and same(bot, e.bot)) then B.mark() end
-  wipe(top)
-  for i, d in ipairs(e.top) do top[i] = d end
-  wipe(bot)
-  for i, d in ipairs(e.bot) do bot[i] = d end
+  if hud.setups then hud.setups.lists(m, top, bot, util) end
+  if not B.active() or B.normal() then return end
+  local e = B.snap[m]
+  if not e then
+    if not hud.barPaged then B.mark() end   -- the druid's pages are every form's, laid out together
+    return
+  end
+  if not (same(top, e.top) and same(bot, e.bottom) and same(util or {}, e.util)) then B.mark() end
+  putBack(top, e.top)
+  putBack(bot, e.bottom)
+  if util then putBack(util, e.util) end
 end
 
--- layoutRow: the button icon i sits on, when this form's buttons are armed and the game's driver agrees
-function B.anchor(top, i)
+-- layoutRow: the button the icon at place i of a row sits on, when this page's buttons are armed and the game's
+-- driver agrees
+function B.anchor(row, i)
   if B.capturing or not B.active() or B.normal() then return nil end
   local m = hud.modeKey
   local e = B.snap[m]
   if not e or B.header:GetAttribute("state-hudform") ~= m then return nil end
-  local n = top and i or NTOP + i
-  if not ((top and e.top or e.bot)[i] and e.pts[n]) then return nil end
+  local list = e[row]
+  if not (list and list[i]) then return nil end
+  local slot = list.pos and list.pos[i] or i
+  local n = B.index[row .. slot]
+  if not (n and e.pts[n]) then return nil end
   return B.buttons[n]
 end
 
--- update: a rebuild that was asked for (a setting, a bag, the spellbook), not a form change
+-- update: a rebuild that was asked for (a setting, a bag, the spellbook), not a page change
 function B.changed()
-  if B.capturing or B.final or not B.on() then return end
+  if B.capturing or B.final then return end
+  if hud.setups then hud.setups.changed() end
+  if not B.on() then return end
   B.mark()
 end
 
 -- applyPosition: the HUD moved or scaled since the buttons were placed
 function B.moved()
-  if B.capturing or B.final or not B.active() then return end
+  if B.capturing or B.final then return end
+  if hud.setups then hud.setups.moved() end
+  if not B.active() then return end
   local e, db = B.snap[hud.modeKey], hud.getDB()
-  if e and (e.hx ~= hud.bmX or e.hy ~= hud.bmY or e.scale ~= db.scale) then B.mark() end
+  if e and (e.hx ~= hud.bmX or e.hy ~= hud.bmRest or e.scale ~= db.scale) then B.mark() end
 end
 
 -- out of combat: whether the buttons take the mouse, the HUD's scale, then the snippet run if anything changed
@@ -357,13 +422,13 @@ function B.sync(force)
   local function set(k, v) if h:GetAttribute(k) ~= v then h:SetAttribute(k, v); changed = true end end
   set("mouse", (db.locked ~= false and db.shown ~= false and B.active() and not B.normal()) and true or false)
   set("always", db.showAlways ~= false)
-  for _, m in ipairs(MODE_KEYS) do set("show-" .. m, not (db.formShown and db.formShown[m] == false)) end
+  for _, m in ipairs(hud.modeList()) do set("show-" .. m, not (db.formShown and db.formShown[m] == false)) end
   if B.scale ~= db.scale then B.scale = db.scale; h:SetScale(db.scale); changed = true end
   if changed then B.apply(); B.keys() end
 end
 
 ---------------------------------------------------------------------------------------------
--- What the icons show: each one's key, top right; the spell's tooltip over its button.
+-- What the icons show: the key of each one's slot, top right; the spell's tooltip over its button.
 ---------------------------------------------------------------------------------------------
 local function shortKey(k)
   k = k:gsub("SHIFT%-", "s"):gsub("CTRL%-", "c"):gsub("ALT%-", "a"):gsub("META%-", "m")
@@ -372,29 +437,41 @@ local function shortKey(k)
 end
 B.shortKey = shortKey
 
+-- the key a slot's button has: its own binding, as saved (GetBindingAction leaves a lent key out, whatever GetBindingKey counts)
+function B.keyOf(b)
+  local cmd = "CLICK " .. b:GetName() .. ":LeftButton"
+  for _, k in ipairs(GetBindingKey and { GetBindingKey(cmd) } or {}) do
+    if not GetBindingAction or GetBindingAction(k) == cmd then return k end
+  end
+end
 function B.keys()
-  local slots, rowSlots = hud.slotFrames()
   local on = B.active() and not B.normal()
-  for _, b in ipairs(B.buttons or {}) do
-    local s = b.top and slots[b.idx] or rowSlots[b.idx]
-    local k = on and GetBindingKey and GetBindingKey("CLICK " .. b:GetName() .. ":LeftButton") or nil
-    if s and s.hotkey then
-      s.hotkey:SetText(k and shortKey(k) or "")
-      s.hotkey:SetShown(k ~= nil)
+  for _, r in ipairs(ROWS) do
+    for _, s in ipairs(frames(r[1])) do
+      local n = on and s.def and s.pos and B.index and B.index[r[1] .. s.pos]
+      local k = n and B.keyOf(B.buttons[n]) or nil
+      if s.hotkey then
+        s.hotkey:SetText(k and shortKey(k) or "")
+        s.hotkey:SetShown(k ~= nil)
+      end
     end
   end
 end
 
 function B.tip(self)
-  local slots, rowSlots = hud.slotFrames()
-  local s = self.top and slots[self.idx] or rowSlots[self.idx]
-  local def = s and s.def
+  local def
+  for _, s in ipairs(frames(self.row)) do if s.def and s.pos == self.slot then def = s.def end end
   if not def then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   local ok = pcall(function()
     if def.kind == "item" then
       local _, best = hud.itemInfo(def)
       GameTooltip:SetItemByID(best or def.ids[1])
+    elseif def.kind == "macro" then   -- F step 2: what it casts now, else its name
+      local _, sid, iid = hud.macroAction(def)
+      if sid then GameTooltip:SetSpellByID(sid)
+      elseif iid then GameTooltip:SetItemByID(iid)
+      else GameTooltip:SetText(def.macro, 1, 1, 1) end
     else
       local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(hud.LOC.loc(def.name))
       if info and info.spellID then GameTooltip:SetSpellByID(info.spellID)
@@ -440,7 +517,7 @@ function B.status()
   if not B.on() then return T("Action bar mode: off (/devilhud bars on).") end
   local n = 0
   for _, b in ipairs(B.buttons or {}) do
-    if GetBindingKey and GetBindingKey("CLICK " .. b:GetName() .. ":LeftButton") then n = n + 1 end
+    if B.keyOf(b) then n = n + 1 end
   end
   return T("Action bar mode: on, %d keys set (/devilhud bars off)."):format(n)
 end
@@ -448,8 +525,10 @@ end
 -- Options > Keybindings > DevilHUD. Named in the HUD's language once the settings have loaded.
 local function nameKeys()
   BINDING_HEADER_DEVILHUD = T("DevilHUD (Action bar mode)")
-  for i = 1, NTOP do _G["BINDING_NAME_CLICK DevilHUDBarT" .. i .. ":LeftButton"] = T("Top row, icon %d"):format(i) end
-  for i = 1, NBOT do _G["BINDING_NAME_CLICK DevilHUDBarB" .. i .. ":LeftButton"] = T("Bottom row, icon %d"):format(i) end
+  local name = { top = T("Top row, slot %d"), bottom = T("Bottom row, slot %d"), util = T("Utility row, slot %d") }
+  for _, r in ipairs(ROWS) do
+    for i = 1, r[3] do _G["BINDING_NAME_CLICK DevilHUDBar" .. r[2] .. i .. ":LeftButton"] = name[r[1]]:format(i) end
+  end
 end
 nameKeys()
 
@@ -464,11 +543,9 @@ function B.tick()
   B.sync()
 end
 
--- 2.5.7 (2026-12-09 [B]): no layout pass while the HUD is held. His look at the drag fix: "theres only a micro stutter
--- for a second when you drag it drop it then quickly grab and drag it again". A drop asks for a pass 0.3 s later, and
--- the pass lays the HUD out in every form and puts it back on its saved place: with the HUD grabbed again, that lands
--- under the drag. So the pass waits while the HUD is held (the header keeps following it, B.follow), and each drop
--- starts the 0.3 s again. The HUD's own OnDragStart/OnDragStop run first and decide whether it moves.
+-- DevilHUD 2.5.7 (2026-12-09 [B]): no layout pass while the HUD is held (his "micro stutter" when it was dropped and
+-- grabbed again): the pass waits while the HUD is held (the header keeps following it, B.follow), and each drop starts
+-- the 0.3 s again. The HUD's own OnDragStart/OnDragStop run first and decide whether it moves.
 hud:HookScript("OnDragStart", function()
   local db = hud.getDB and hud.getDB()
   if db and not db.locked and not (hud.edit and hud.edit.on) then B.held = true end
@@ -501,7 +578,7 @@ ev:SetScript("OnEvent", function(_, event, a1)
   elseif event == "UPDATE_SHAPESHIFT_FORM" then
     B.learnForm()
   elseif event == "UPDATE_SHAPESHIFT_FORMS" then
-    B.mark()
+    if hud.barPaged then B.mark() end
   end
 end)
 C_Timer.NewTicker(0.25, B.tick)

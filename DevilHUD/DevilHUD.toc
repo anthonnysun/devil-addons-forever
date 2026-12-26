@@ -2,7 +2,7 @@
 ## Title: DevilHUD
 ## Notes: One druid display that follows your form: bars, combo points and the moves that matter in cat, bear, healer and caster, timers that keep running in combat, your buffs, Clearcasting vines, and five looks (Wildshape, animated, then Radiant, Plain, Smooth, Forged Iron). /devilhud opens the menu.
 ## Author: LimJahey1337
-## Version: 2.5.7
+## Version: 2.6.0-devil
 ## X-License: All Rights Reserved
 ## IconTexture: Interface\Icons\Ability_Druid_CatForm
 ## SavedVariables: DevilHUDDB
@@ -23,3 +23,7 @@ Wildshape_BalanceLayout.lua
 Wildshape_Runtime.lua
 Wildshape_Anim.lua
 DevilHUD_Bar.lua
+DevilHUD_Consumables.lua
+DevilHUD_TotalUI.lua
+DevilHUD_Guide.lua
+DevilHUD_Setups.lua
